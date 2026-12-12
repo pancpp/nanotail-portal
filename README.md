@@ -51,16 +51,19 @@ A reset:
    It holds the upgrade installation lock until the portal exits, so no upgrade
    can start during the reset.
 2. Runs `tailscale logout`. A failed logout is logged and the reset continues.
-3. Points `current` at the factory release, removes `previous`, and deletes every
+3. Sets the system hostname back to `nanotail` through NetworkManager
+   (`nmcli general hostname nanotail`). A failure is logged and the reset
+   continues.
+4. Points `current` at the factory release, removes `previous`, and deletes every
    other release. Without a valid factory release, it keeps the current release.
-4. Clears the upgrade state in `upgrade/` and everything in `data/`: the
+5. Clears the upgrade state in `upgrade/` and everything in `data/`: the
    configuration, database and SQLite sidecars, signing key, and logs.
-5. Exits, so systemd restarts the factory release with default settings.
+6. Exits, so systemd restarts the factory release with default settings.
 
 Each step leaves a deployment that can start. The service unit and
-`nanotail-portal.nginx` keep the versions the last upgrade installed; OS/LAN
-configuration, Tailscale routing preferences, and remote OAuth clients are not
-changed.
+`nanotail-portal.nginx` keep the versions the last upgrade installed; LAN
+configuration and other OS settings, Tailscale routing preferences, and remote
+OAuth clients are not changed.
 
 After reset, startup recreates the database and the `admin / admin` account.
 Change that password immediately. The new signing key rejects all pre-reset
@@ -953,6 +956,7 @@ and finish even if the browser disconnects. The UI never retries writes automati
 This updates the system hostname without setting a Tailscale hostname override or
 restarting network connections. If accessing the portal by name, use the new name
 or the device's IP address; name resolution can take time to update.
+A [factory reset](#factory-reset) sets the hostname back to `nanotail`.
 
 ### LAN IPv4 configuration
 

@@ -10,15 +10,20 @@ import (
 )
 
 type deployFixture struct {
-	root    string
-	logouts int
-	exits   []int
-	r       *resetter
+	root      string
+	logouts   int
+	hostnames []string
+	exits     []int
+	r         *resetter
 }
 
 // newDeployFixture builds root/releases/{v1,v2,v3} with current -> v3,
 // previous -> v2, and optionally factory -> v1, plus data and upgrade state.
 func newDeployFixture(t *testing.T, factory bool, logoutErr error) *deployFixture {
+	return newDeployFixtureWithHostnameErr(t, factory, logoutErr, nil)
+}
+
+func newDeployFixtureWithHostnameErr(t *testing.T, factory bool, logoutErr, hostnameErr error) *deployFixture {
 	t.Helper()
 	f := &deployFixture{root: t.TempDir()}
 	for _, release := range []string{"v1", "v2", "v3"} {
@@ -38,7 +43,11 @@ func newDeployFixture(t *testing.T, factory bool, logoutErr error) *deployFixtur
 	f.r = &resetter{
 		root:   f.root,
 		logout: func(context.Context) error { f.logouts++; return logoutErr },
-		exit:   func(code int) { f.exits = append(f.exits, code) },
+		setHostname: func(_ context.Context, hostname string) error {
+			f.hostnames = append(f.hostnames, hostname)
+			return hostnameErr
+		},
+		exit: func(code int) { f.exits = append(f.exits, code) },
 	}
 	return f
 }
@@ -84,8 +93,8 @@ func (f *deployFixture) entries(t *testing.T, directory string) []string {
 
 func (f *deployFixture) requireUnchanged(t *testing.T) {
 	t.Helper()
-	if f.logouts != 0 || len(f.exits) != 0 {
-		t.Fatalf("skipped reset logged out %d times and exited %v", f.logouts, f.exits)
+	if f.logouts != 0 || len(f.hostnames) != 0 || len(f.exits) != 0 {
+		t.Fatalf("skipped reset logged out %d times, set hostnames %v and exited %v", f.logouts, f.hostnames, f.exits)
 	}
 	if got := f.target(t, "current"); got != "releases/v3" {
 		t.Fatalf("current = %s", got)
@@ -157,6 +166,9 @@ func TestResetRestoresFactoryDeployment(t *testing.T) {
 	if f.logouts != 1 || len(f.exits) != 1 || f.exits[0] != 0 {
 		t.Fatalf("logouts = %d, exits = %v", f.logouts, f.exits)
 	}
+	if len(f.hostnames) != 1 || f.hostnames[0] != FACTORY_HOSTNAME {
+		t.Fatalf("hostnames = %v, want [%s]", f.hostnames, FACTORY_HOSTNAME)
+	}
 	if got := f.target(t, "current"); got != "releases/v1" {
 		t.Fatalf("current = %s, want releases/v1", got)
 	}
@@ -182,6 +194,14 @@ func TestResetContinuesWhenLogoutFails(t *testing.T) {
 	f.r.reset()
 	if len(f.exits) != 1 || f.target(t, "current") != "releases/v1" || len(f.entries(t, "data")) != 0 {
 		t.Fatalf("reset stopped after logout failure: exits %v", f.exits)
+	}
+}
+
+func TestResetContinuesWhenHostnameResetFails(t *testing.T) {
+	f := newDeployFixtureWithHostnameErr(t, true, nil, errors.New("nmcli unavailable"))
+	f.r.reset()
+	if len(f.exits) != 1 || f.target(t, "current") != "releases/v1" || len(f.entries(t, "data")) != 0 {
+		t.Fatalf("reset stopped after hostname failure: exits %v", f.exits)
 	}
 }
 

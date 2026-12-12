@@ -9,20 +9,27 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pancpp/nanotail-portal/device"
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
 
 const (
-	DEPLOY_DIR    = "/srv/nanotail-portal"
-	HOLD_DURATION = 15 * time.Second
-	POLL_INTERVAL = 100 * time.Millisecond
+	DEPLOY_DIR       = "/srv/nanotail-portal"
+	FACTORY_HOSTNAME = "nanotail"
+	HOLD_DURATION    = 15 * time.Second
+	POLL_INTERVAL    = 100 * time.Millisecond
 )
 
 // Init starts monitoring the RECOVERY button until ctx is canceled. It records
 // the factory release on first use. Hosts without the button, and portals not
 // running from DEPLOY_DIR, log why the reset is unavailable and continue.
 func Init(ctx context.Context) {
-	r := &resetter{root: DEPLOY_DIR, logout: logoutTailscale, exit: os.Exit}
+	r := &resetter{
+		root:        DEPLOY_DIR,
+		logout:      logoutTailscale,
+		setHostname: device.NewConfigurator().SetHostname,
+		exit:        os.Exit,
+	}
 	executable, err := os.Executable()
 	if err == nil {
 		executable, err = filepath.EvalSymlinks(executable)

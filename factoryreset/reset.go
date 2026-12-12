@@ -19,9 +19,10 @@ const (
 )
 
 type resetter struct {
-	root   string
-	logout func(context.Context) error
-	exit   func(int)
+	root        string
+	logout      func(context.Context) error
+	setHostname func(context.Context, string) error
+	exit        func(int)
 }
 
 // deployed reports whether executable is root/releases/<release>/nanotail-portal.
@@ -107,6 +108,12 @@ func (r *resetter) reset() {
 	cancel()
 	if err != nil {
 		log.Printf("[factory-reset] Tailscale logout failed; continuing: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+	err = r.setHostname(ctx, FACTORY_HOSTNAME)
+	cancel()
+	if err != nil {
+		log.Printf("[factory-reset] hostname reset to %s failed; continuing: %v", FACTORY_HOSTNAME, err)
 	}
 	if err := r.restoreFactoryRelease(); err != nil {
 		log.Printf("[factory-reset] keeping the current release: %v", err)
