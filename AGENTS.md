@@ -19,15 +19,13 @@ go run . --data-dir ./data                 # serves on 127.0.0.1:7080; default l
 
 Always pass `--data-dir` (or set `NANOTAIL_DATA_DIR`) when running locally. The default is the device path `/srv/nanotail-portal/data`. An untagged binary serves the UI from `webui/dist` relative to the working directory, so to see pages, build the WebUI first and run from the repo root.
 
-Embedded-WebUI build tag (`embedwebui`). Some tests exist only under this tag (`main_test.go`, `upgrade_recovery_test.go`, `app/embedded_webui_test.go`) and need `webui/dist` built first:
+Embedded-WebUI build tag (`embedwebui`). `app/embedded_webui_test.go` exists only under this tag and needs `webui/dist` built first:
 
 ```sh
 npm --prefix webui ci && npm --prefix webui run build
 go test -race -tags embedwebui ./...
 go vet -tags embedwebui ./...
 ```
-
-`main_test.go` builds and re-execs a real portal binary (factory-reset process test). It is skipped with `-short`.
 
 Frontend (`webui/`; unit tests need Node 22.6+ for TypeScript type stripping):
 
@@ -85,7 +83,7 @@ Build/release:
 - `factoryreset/`: two-phase reset (intent marker → re-exec → cleanup on next start) restricted to allowed runtime files in the data dir.
 - `migrations/`: bun migrations registered in `init()`. Filenames are `YYYYMMDDHHMMSS_name.go`, and the migration name derives from the filename. Code rollback never rolls back the DB, so migrations must stay compatible with the previous release.
 
-**Testing conventions**: tests never touch host Tailscale, LEDs, or the network. They use fake `tailscale.Runner`s, fake sysfs dirs, temp data dirs, and in-memory/local HTTP transports. Subprocess tests use `buildFactoryResetPortal` in `main_test.go`, which `upgrade_recovery_test.go` also reuses. It compiles a binary with a Go build `-overlay` that injects test-only `conf` defaults (fake tailscale binary, LED disabled) and isolates the fixed upgrade paths. Follow that pattern rather than adding env-var config.
+**Testing conventions**: tests never touch host Tailscale, LEDs, or the network. They use fake `tailscale.Runner`s, fake sysfs dirs, temp data dirs, and in-memory/local HTTP transports.
 
 **Frontend (`webui/src/`)**: React 19 + react-router with lazy-loaded pages (`pages/`) and hash routes (`/#/login`), so page refreshes work with the Go static file server. Any action that can be disabled uses `components/Button.tsx` with a translated `disabledReason`, which is shown as a tooltip and to screen readers. An empty reason enables the button. No GraphQL client library: feature modules (`upgrade.ts`, `routing.ts`, `api.ts`, …) build GraphQL requests with `fetch` and must check `errors` even on HTTP 200. Hooks (`use*.ts`) hold polling and flow state. Unit tests import these `.ts` modules directly.
 

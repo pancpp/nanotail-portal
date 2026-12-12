@@ -1157,8 +1157,5 @@ go vet -tags embedwebui ./...
 Tests use isolated credential files and fake Tailscale runners, and exercise
 authentication, revocation, persistence, validation, API protection, static asset
 serving, startup failures and graceful shutdown. They never change the host's
-Tailscale configuration. LED tests use fake sysfs files. Factory-reset subprocess
-tests build with isolated test defaults that keep Tailscale commands on a fake
-binary and disable the hardware LED, including after configuration reset.
-These defaults do not affect the shipped executable. A live device test is still
-needed for device integration.
+Tailscale configuration. LED tests use fake sysfs files. A live device test is
+still needed for device integration.
