@@ -13,7 +13,6 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/lru"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
-	"github.com/pancpp/nanotail-portal/access"
 	"github.com/pancpp/nanotail-portal/app/graph"
 	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/conf"
@@ -62,7 +61,6 @@ func newGraphQLServerWithClient(client *tailscale.Client, options ...graphQLServ
 		RoutingHost:      device.NewReader(),
 		CredentialWriter: client,
 		PeerRelay:        client,
-		DeviceID:         access.GetDeviceID,
 		Upgrades:         services.upgrades,
 	}}))
 	srv.SetErrorPresenter(presentGraphQLError)

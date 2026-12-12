@@ -14,7 +14,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	echojwt "github.com/labstack/echo-jwt/v5"
 	"github.com/labstack/echo/v5"
-	"github.com/pancpp/nanotail-portal/access"
 	"github.com/pancpp/nanotail-portal/activityled"
 	"github.com/pancpp/nanotail-portal/app/graph"
 	"github.com/pancpp/nanotail-portal/auth"
@@ -35,20 +34,12 @@ type Runtime struct {
 	serverErrors  chan error
 	ledDone       chan struct{}
 	routingDone   chan struct{}
-	accessDone    chan struct{}
 }
 
 // Init initializes application services in order. Call it once after reset
 // recovery and database migrations, before starting HTTP services.
-func Init(ctx context.Context) error {
-	if err := auth.Init(); err != nil {
-		return err
-	}
-
-	if err := access.Init(ctx); err != nil {
-		log.Printf("(Device IP reporting) disabled: %v", err)
-	}
-	return nil
+func Init() error {
+	return auth.Init()
 }
 
 func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*upgrade.Installer) (*Runtime, error) {
@@ -93,7 +84,6 @@ func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*u
 		serverErrors:  make(chan error, 1),
 		ledDone:       make(chan struct{}),
 		routingDone:   make(chan struct{}),
-		accessDone:    make(chan struct{}),
 	}
 
 	// One collector per portal process, independent of logged-in browsers.
@@ -116,10 +106,6 @@ func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*u
 	go func() {
 		defer close(runtime.routingDone)
 		client.MaintainRouting(collectorCtx)
-	}()
-	go func() {
-		defer close(runtime.accessDone)
-		access.Run(collectorCtx)
 	}()
 
 	// Start echo server
@@ -177,13 +163,6 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	if r.routingDone != nil {
 		select {
 		case <-r.routingDone:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if r.accessDone != nil {
-		select {
-		case <-r.accessDone:
 		case <-ctx.Done():
 			return ctx.Err()
 		}

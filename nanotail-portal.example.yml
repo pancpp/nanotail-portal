@@ -11,9 +11,3 @@ tailscale_binary: /usr/bin/tailscale
 tailscale_socket: ""
 tailscale_timeout: 15s
 vpn_traffic_led: true
-# Linux LAN reporting: check every 10 seconds and refresh after 10 minutes.
-# The worker remains inactive until device-signature retrieval is implemented.
-access_enable: true
-# Includes the API version; /login and /update-ip are appended to this prefix.
-access_api_prefix: https://tailscale.fairkid.ca/api/device/v1
-access_eth_name: eth0

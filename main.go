@@ -139,7 +139,7 @@ func run() error {
 	if err := migrations.Init(ctx); err != nil {
 		return err
 	}
-	if err := app.Init(ctx); err != nil {
+	if err := app.Init(); err != nil {
 		return err
 	}
 	for {

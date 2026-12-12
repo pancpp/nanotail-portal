@@ -41,7 +41,7 @@ npm --prefix webui run test:routing-browser   # headless Chrome; needs a prior b
 
 `routing.browser.mjs` is the only browser-test entry point. The other `*.browser.mjs` files export `check*` functions that it imports and runs against mocked API responses.
 
-Python utilities (`scripts/`) are host-side tools, not part of the portal binary. They cover release packaging (`release_package.py`), device identity signing and SD vendor-storage provisioning over SSH (`sign_device.py`, `provision_device.py`), and access QR codes (`access_qrcode.py`):
+Python utilities (`scripts/`) are host-side tools, not part of the portal binary. The only one is release packaging (`release_package.py`), whose Ed25519 release-signing key is unrelated to the per-install JWT key. Install and test it with:
 
 ```sh
 python3 -m pip install -r scripts/requirements.txt
@@ -51,8 +51,8 @@ python3 scripts/test_release_package.py -k test_name   # single test
 ```
 
 Each utility's Python tests live in `scripts/test_*.py` and run with `unittest`.
-Use temporary files and test keys, and mock device operations. Python scripts
-are tested in Python; Go tests cover Go code.
+Use temporary files and test keys. Python scripts are tested in Python; Go tests
+cover Go code.
 
 GraphQL code generation (required after editing `app/graph/schema.graphqls`):
 
@@ -81,12 +81,11 @@ Build/release:
 - `tailscale/`: wraps the `tailscale` CLI (no shell) through an injectable `Runner` interface. Mutations are serialized through a 1-slot channel. It also handles OAuth route approval, peer-relay policy (HuJSON), and node-key renewal. `MaintainRouting` runs as a background worker.
 - `device/`: Linux host reads and writes: status, hostname, LAN IPv4 via `nmcli`, routing/forwarding, and traffic counters.
 - `traffic/`: minute-based recorder that persists 24h history and totals to SQLite. `activityled/` drives the VPN activity LED via sysfs.
-- `access/`: reports device hostname and IPs to the remote API. Device credentials (ID + signature in vendor record `0x80`, written by the provisioning scripts) come from SD-card vendor storage (`/dev/mmcblk0`). The three key types are unrelated: the device-identity signature, the release-signing Ed25519 key, and the per-install JWT key.
 - `upgrade/`: GitHub release check → download → signed-package verify (Ed25519 manifest) → staged install → symlink swap (`current`/`previous`) → independent recovery service with a durable journal. Fixed paths live under `/srv/nanotail-portal` (`upgrade/paths.go`). The package format (`manifest.json` + `manifest.sig`, `format_version: 1`, fixed file layout) is implemented twice. `scripts/release_package.py` creates and verifies release packages. Go `upgrade/package.go` verifies them on the device, and `upgrade/package_create.go` builds packages only for Go tests. Change both sides and their tests together.
 - `factoryreset/`: two-phase reset (intent marker → re-exec → cleanup on next start) restricted to allowed runtime files in the data dir.
 - `migrations/`: bun migrations registered in `init()`. Filenames are `YYYYMMDDHHMMSS_name.go`, and the migration name derives from the filename. Code rollback never rolls back the DB, so migrations must stay compatible with the previous release.
 
-**Testing conventions**: tests never touch host Tailscale, LEDs, or the network. They use fake `tailscale.Runner`s, fake sysfs dirs, temp data dirs, and in-memory/local HTTP transports. Subprocess tests use `buildFactoryResetPortal` in `main_test.go`, which `upgrade_recovery_test.go` also reuses. It compiles a binary with a Go build `-overlay` that injects test-only `conf` defaults (fake tailscale binary, LED and access disabled) and isolates the fixed upgrade paths. Follow that pattern rather than adding env-var config.
+**Testing conventions**: tests never touch host Tailscale, LEDs, or the network. They use fake `tailscale.Runner`s, fake sysfs dirs, temp data dirs, and in-memory/local HTTP transports. Subprocess tests use `buildFactoryResetPortal` in `main_test.go`, which `upgrade_recovery_test.go` also reuses. It compiles a binary with a Go build `-overlay` that injects test-only `conf` defaults (fake tailscale binary, LED disabled) and isolates the fixed upgrade paths. Follow that pattern rather than adding env-var config.
 
 **Frontend (`webui/src/`)**: React 19 + react-router with lazy-loaded pages (`pages/`) and hash routes (`/#/login`), so page refreshes work with the Go static file server. Any action that can be disabled uses `components/Button.tsx` with a translated `disabledReason`, which is shown as a tooltip and to screen readers. An empty reason enables the button. No GraphQL client library: feature modules (`upgrade.ts`, `routing.ts`, `api.ts`, …) build GraphQL requests with `fetch` and must check `errors` even on HTTP 200. Hooks (`use*.ts`) hold polling and flow state. Unit tests import these `.ts` modules directly.
 

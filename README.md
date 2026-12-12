@@ -168,130 +168,12 @@ Without `-tags embedwebui`, the backend serves files directly from `webui/dist`
 relative to its working directory. Run it from the checkout root to use a built
 UI on disk. Untagged Go builds do not require frontend assets to exist.
 
-### Device IP reporting
+### Python scripts
 
-The Linux `access` worker checks the hostname and LAN IP addresses every 10
-seconds. It reports at startup, when a nonempty value changes or returns after
-an absence, and on the first poll more than 10 minutes after the last successful
-report. Each report logs in again with `device_id` and `device_sig`, then sends
-`hostname`, `ipv4`, and `ipv6` using the returned Bearer token. Both requests use
-JSON: `POST /login` followed by `POST /update-ip`, relative to the API prefix.
-
-IPv4 discovery selects the first usable unicast address, including private
-addresses. IPv6 discovery uses Linux address state and lifetime metadata,
-preferring a stable address over a temporary one; global and unique-local
-addresses are eligible. Ties use the lowest numeric address. Loopback,
-link-local, tentative, deprecated, and expired addresses are excluded.
-The two families are discovered independently.
-
-Missing addresses and discovery failures are sent as empty fields when a report
-is due. The server preserves those fields' previous values and expiration times;
-it does not clear them immediately. The worker never republishes an old address
-to refresh its lifetime. Failed reports leave the last successful report time
-and comparison state unchanged, so a pending change is retried at the next poll.
-Further consecutive failures back off: the next attempt waits 20 seconds, and
-each later wait doubles up to the 10-minute refresh interval. A successful
-report resets the backoff.
-
-Reporting defaults to enabled, using `eth0` and the API prefix
-`https://tailscale.fairkid.ca/api/device/v1`. Configure `access_enable`,
-`access_eth_name`, and `access_api_prefix` in YAML. Set `access_enable: false`
-to disable reporting.
-
-`GetDeviceCredentials()` reads the device ID and signature together from vendor
-record `0x80` directly on `/dev/mmcblk0` using Go, selecting the newest completed
-vendor slot. It checks the storage structure and 72-byte record length, then
-formats the stored 8-byte ID as 16 lowercase hex characters and the raw 64-byte
-signature as padded Base64 for login. The reporter uses both stored values;
-the server authenticates the signature. The portal needs
-read permission on the whole SD device; it does not invoke `vendor_storage` or
-write to storage. A shared lock coordinates reads with provisioning.
-
-Missing credentials, malformed storage, and storage-access
-failures log an initialization error and disable reporting without making HTTP
-requests. This does not prevent the portal from starting. `app.Init(ctx)`
-initializes the signing key and calls `access.Init(ctx)` in sequence, caching the
-device ID before the HTTP server starts. With provisioned credentials,
-`access.Run(ctx)` reports until cancellation; shutdown and factory reset cancel
-its requests and wait for the worker to return.
-
-To generate a device signature from a machine with SSH access to the device, run:
-
-```sh
-cd scripts
-python3 sign_device.py --target nanotail.local --key /path/to/privkey.pem
-```
-
-The script requires Python 3, OpenSSL, and SSH on the host. Its temporary
-files stay under `/tmp` on the host and are removed when signing finishes.
-
-The target is an SSH destination, such as a hostname, SSH config alias, or
-`user@hostname`. The script reads the device-tree serial number over SSH,
-formats it as 16 lowercase hex characters, signs that text locally with the
-Ed25519 private key, and prints the Base64 signature.
-
-To sign and provision the device's SD-card vendor storage, run from `scripts`:
-
-```sh
-python3 provision_device.py --target nanotail.local --key /path/to/privkey.pem
-```
-
-Vendor record `0x80` contains exactly 72 bytes: offsets 0–7 hold the device ID
-decoded from its 16 hex characters, in displayed byte order; offsets 8–71 hold
-the raw 64-byte Ed25519 signature. There is no header, separator, Base64 text,
-or terminator. For example, `957dadbb52b09f24` becomes the bytes
-`95 7d ad bb 52 b0 9f 24`. The signature still covers the domain prefix
-`nanotail-server/auth/device/v1\0` followed by the 16-character lowercase hex ID
-text, matching the reporter's encoding of the stored ID. Existing signatures
-generated from uppercase ID text need to be reprovisioned with this format.
-
-The provisioning script is a single Python file that implements signing and
-vendor-record management itself. It requires Python 3, OpenSSL, and SSH on the
-host, and Python 3 with noninteractive `sudo` on the target. It uses Python's
-standard library and does not invoke the `vendor_storage` command.
-
-The script follows this sequence:
-
-1. Read the device ID over SSH, without opening vendor storage.
-2. Sign the lowercase hex device ID locally and verify the signature.
-3. Download the full 256 KiB vendor area from `/dev/mmcblk0` into
-   `/tmp/nanotail-provision.*/vendor-storage.bin` on the host, and validate its
-   structure and the SD-card GPT metadata.
-4. Preserve `original.bin`, then modify `vendor-storage.bin` using Python to
-   add or replace record `0x80`, preserving other records and their flags.
-5. Stream the updated file back to the SD card. The device rechecks its ID,
-   disk layout, and original vendor bytes under an exclusive lock. Only the
-   changed inactive slot is committed, with flushes between stages.
-6. Make a separate SSH request to download vendor storage again into
-   `readback.bin`. Compare the entire file with `vendor-storage.bin` and check
-   the device ID and disk layout again.
-7. Remove the host temporary directory after successful verification.
-   Otherwise, print the error and retain the available files for inspection
-   and recovery, reporting their location.
-
-All host temporary files use `/tmp`, regardless of `TMPDIR`, with private file
-permissions. No temporary files are created on the device. Previously saved
-backups are untouched.
-The private key stays on the signing machine. After provisioning, the portal
-loads the device ID and signature from vendor storage when its reporting worker starts.
-
-To generate an access QR code, install the shared Python dependencies on the host and
-run from `scripts`:
-
-```sh
-python3 -m pip install -r requirements.txt
-python3 access_qrcode.py --target nanotail --output qrcode.png
-```
-
-`scripts/requirements.txt` covers all Python scripts in that folder, including
-release signing and QR image generation. SSH and OpenSSL for device signing and
-provisioning remain host tools, as described above.
-
-The QR script reads the device-tree serial number over SSH, formats it as lowercase
-hex, and generates `https://tailscale.fairkid.ca/redirect/<device-id>`. It prints
-the URL and QR code to the terminal. `--output` optionally saves the same QR code
-as a PNG file; omit it for terminal output only. No files are created on the
-target device.
+`scripts/` holds host-side Python tools that are not part of the portal binary.
+`release_package.py` creates, signs, and verifies upgrade packages (see
+[Signing release packages](#signing-release-packages)); `scripts/requirements.txt`
+lists its dependencies.
 
 Each Python utility has a corresponding `test_*.py` script under `scripts/`.
 Run all Python tests from the repository root, or run a single test script:
@@ -301,12 +183,8 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/test_release_package.py
 ```
 
-The tests use temporary files and generated test keys, with device operations
-mocked. They do not require a Go toolchain or a connected device.
-
-The SD-capable `vendor_storage` command's source, build instructions, and tests
-are in [vendor_storage](vendor_storage/README.md). Build it with
-`sh vendor_storage/build.sh` from the project root.
+The tests use temporary files and generated test keys. They do not require a Go
+toolchain or a connected device.
 
 ## Tailscale integration
 
@@ -670,10 +548,10 @@ in the portal. Its private counterpart is stored locally at
 `.release-signing/release-private.pem` with mode `0600`; `.release-signing/` is
 ignored by Git. Back up the private key securely outside the checkout and keep
 it on the release-signing machine. The private key is never included in portal
-builds or upgrade packages. These release keys are separate from device identity
-signatures and the portal's JWT signing key.
+builds or upgrade packages. These release keys are separate from the portal's
+JWT signing key.
 
-Install the shared script dependencies in your Python environment from the
+Install the script dependencies in your Python environment from the
 repository root, then build and sign a complete release:
 
 ```sh
@@ -1281,8 +1159,6 @@ authentication, revocation, persistence, validation, API protection, static asse
 serving, startup failures and graceful shutdown. They never change the host's
 Tailscale configuration. LED tests use fake sysfs files. Factory-reset subprocess
 tests build with isolated test defaults that keep Tailscale commands on a fake
-binary and disable the hardware LED and external IP reporting, including after
-configuration reset. These defaults do not affect the shipped executable.
-Access tests use an in-memory transport or a local HTTP server; IP discovery
-tests also read the host's Linux interfaces and address metadata. A live device
-test is still needed for device integration.
+binary and disable the hardware LED, including after configuration reset.
+These defaults do not affect the shipped executable. A live device test is still
+needed for device integration.
