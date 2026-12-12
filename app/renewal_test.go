@@ -17,6 +17,10 @@ import (
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
 
+type statusReaderFunc func(context.Context) (tailscale.Status, error)
+
+func (f statusReaderFunc) Status(ctx context.Context) (tailscale.Status, error) { return f(ctx) }
+
 type renewalMock struct {
 	err       error
 	calls     int

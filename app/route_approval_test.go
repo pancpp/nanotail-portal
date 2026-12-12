@@ -6,6 +6,16 @@ import (
 	"github.com/pancpp/nanotail-portal/database"
 )
 
+// setupTailscaleApp is a login app whose database also has the OAuth
+// credential table.
+func setupTailscaleApp(t *testing.T) {
+	t.Helper()
+	setupLoginApp(t)
+	if _, err := database.DB().NewCreateTable().Model((*database.TailscaleClient)(nil)).Exec(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoadRoutingCredentials(t *testing.T) {
 	setupTailscaleApp(t)
 	empty, err := loadRoutingCredentials(t.Context())

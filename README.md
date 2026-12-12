@@ -625,7 +625,7 @@ Key generation and package creation refuse to overwrite existing files.
 Generating another pair does not change the key trusted by installed portals;
 trust-key changes require a deliberate application update.
 
-### Existing application APIs
+### Application APIs
 
 Requests with JSON bodies require `Content-Type: application/json`. Protected routes
 require `Authorization: Bearer <token>`. Query-string tokens are not accepted.
@@ -634,16 +634,10 @@ Login and JWT middleware errors use `{"message":"..."}`; GraphQL responses use
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | Public portal liveness; does not indicate Tailscale health |
 | POST | `/api/login` | Public login with `username` and `password`; returns a JWT in `token` |
 | POST | `/api/v1/query` | Authenticated GraphQL for password changes, device/Tailscale status, VPN traffic, tailnet connection, LAN/routing settings, and OAuth credentials |
-| GET | `/api/system` | Hostname, OS, architecture, portal uptime and build metadata |
-| GET | `/api/tailscale/status` | State, self, peers, health messages and traffic counters |
-| GET | `/api/tailscale/peers` | Sorted peer array |
-| GET | `/api/tailscale/config` | Current supported preferences |
-| PATCH | `/api/tailscale/config` | Change only submitted preferences; returns 204 |
-| POST | `/api/tailscale/up` | Connect an enrolled node; returns 204 |
-| POST | `/api/tailscale/down` | Disconnect the node; returns 204 |
+
+These are the only HTTP routes; every feature goes through GraphQL.
 
 Login returns `{"token":"<JWT>"}`. JWTs expire after seven days. The current
 stateless JWT implementation does not revoke existing tokens after a password

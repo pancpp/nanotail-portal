@@ -114,7 +114,7 @@ func (c *Client) SetRouting(ctx context.Context, routes []string) error {
 // applyRouting requires the mutation lock and already-validated subnet routes.
 func (c *Client) applyRouting(ctx context.Context, routes []string) error {
 	address, allowLAN, advertiseExitNode := "", false, true
-	args, err := (ConfigUpdate{
+	args, err := (configUpdate{
 		ExitNode: &address, ExitNodeAllowLANAccess: &allowLAN,
 		AdvertiseExitNode: &advertiseExitNode, AdvertiseRoutes: &routes,
 	}).args()

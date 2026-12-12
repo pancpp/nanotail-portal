@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pancpp/nanotail-portal/conf"
 )
 
 var (
@@ -44,8 +46,18 @@ type Client struct {
 	keyRenewal     *keyRenewalAttempt
 	subnetDefaults SubnetDefaultsStore
 	detectSubnets  func(context.Context) ([]string, error)
+	api            *apiClient // set by WithOAuth
 	approval       *routeApproval
-	relayPolicy    *peerRelayPolicy
+}
+
+// NewClientFromConfig returns a client for the configured tailscale binary
+// and socket, with tailscale_timeout bounding each command (15s if invalid).
+func NewClientFromConfig() *Client {
+	timeout, err := time.ParseDuration(conf.GetString("tailscale_timeout"))
+	if err != nil || timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return NewClient(conf.GetString("tailscale_binary"), conf.GetString("tailscale_socket"), timeout, nil)
 }
 
 func NewClient(binary, socket string, timeout time.Duration, runner Runner) *Client {
@@ -71,38 +83,38 @@ func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 type Peer struct {
-	ID                  string         `json:"id"`
-	NodeID              int64          `json:"node_id"`
-	PublicKey           string         `json:"public_key"`
-	Hostname            string         `json:"hostname"`
-	DNSName             string         `json:"dns_name"`
-	OS                  string         `json:"os"`
-	UserID              int64          `json:"user_id"`
-	IPs                 []string       `json:"ips"`
-	AllowedIPs          []string       `json:"allowed_ips"`
-	Tags                []string       `json:"tags"`
-	Addrs               []string       `json:"addrs"`
-	CurAddr             string         `json:"cur_addr"`
-	Relay               string         `json:"relay"`
-	PeerRelay           string         `json:"peer_relay"`
-	Online              bool           `json:"online"`
-	Active              bool           `json:"active"`
-	ExitNode            bool           `json:"exit_node"`
-	ExitNodeOption      bool           `json:"exit_node_option"`
-	RxBytes             int64          `json:"rx_bytes"`
-	TxBytes             int64          `json:"tx_bytes"`
-	Created             time.Time      `json:"created"`
-	LastWrite           *time.Time     `json:"last_write,omitempty"`
-	LastSeen            *time.Time     `json:"last_seen,omitempty"`
-	LastHandshake       *time.Time     `json:"last_handshake,omitempty"`
-	KeyExpiry           *time.Time     `json:"key_expiry,omitempty"`
-	PeerAPIURL          []string       `json:"peer_api_url"`
-	TaildropTarget      int32          `json:"taildrop_target"`
-	NoFileSharingReason string         `json:"no_file_sharing_reason"`
-	CapMap              map[string]any `json:"cap_map,omitempty"`
-	InNetworkMap        bool           `json:"in_network_map"`
-	InMagicSock         bool           `json:"in_magic_sock"`
-	InEngine            bool           `json:"in_engine"`
+	ID                  string
+	NodeID              int64
+	PublicKey           string
+	Hostname            string
+	DNSName             string
+	OS                  string
+	UserID              int64
+	IPs                 []string
+	AllowedIPs          []string
+	Tags                []string
+	Addrs               []string
+	CurAddr             string
+	Relay               string
+	PeerRelay           string
+	Online              bool
+	Active              bool
+	ExitNode            bool
+	ExitNodeOption      bool
+	RxBytes             int64
+	TxBytes             int64
+	Created             time.Time
+	LastWrite           *time.Time
+	LastSeen            *time.Time
+	LastHandshake       *time.Time
+	KeyExpiry           *time.Time
+	PeerAPIURL          []string
+	TaildropTarget      int32
+	NoFileSharingReason string
+	CapMap              map[string]any
+	InNetworkMap        bool
+	InMagicSock         bool
+	InEngine            bool
 }
 
 type rawPeer struct {
@@ -146,45 +158,45 @@ func knownTime(value *time.Time) *time.Time {
 }
 
 type Tailnet struct {
-	Name            string `json:"name"`
-	MagicDNSSuffix  string `json:"magicDNSSuffix"`
-	MagicDNSEnabled bool   `json:"magicDNSEnabled"`
+	Name            string
+	MagicDNSSuffix  string
+	MagicDNSEnabled bool
 }
 
 type DNSRecord struct {
-	Name  string `json:"name"`
-	Type  string `json:"type"`
-	Value string `json:"value"`
+	Name  string
+	Type  string
+	Value string
 }
 
 type ClientVersion struct {
-	RunningLatest        bool   `json:"runningLatest"`
-	LatestVersion        string `json:"latestVersion"`
-	UrgentSecurityUpdate bool   `json:"urgentSecurityUpdate"`
-	Notify               bool   `json:"notify"`
-	NotifyURL            string `json:"notifyURL"`
-	NotifyText           string `json:"notifyText"`
+	RunningLatest        bool
+	LatestVersion        string
+	UrgentSecurityUpdate bool
+	Notify               bool
+	NotifyURL            string
+	NotifyText           string
 }
 
 type Status struct {
-	Version        string         `json:"version"`
-	TUN            bool           `json:"tun"`
-	BackendState   string         `json:"backend_state"`
-	HaveNodeKey    bool           `json:"have_node_key"`
-	AuthURL        string         `json:"auth_url,omitempty"`
-	IPs            []string       `json:"ips"`
-	Health         []string       `json:"health"`
-	Tailnet        string         `json:"tailnet"`
-	MagicDNSSuffix string         `json:"magic_dns_suffix"`
-	CurrentTailnet *Tailnet       `json:"current_tailnet"`
-	CertDomains    []string       `json:"cert_domains"`
-	ExtraRecords   []DNSRecord    `json:"extra_records"`
-	ClientVersion  *ClientVersion `json:"client_version"`
-	Self           *Peer          `json:"self"`
-	Peers          []Peer         `json:"peers"`
-	RxBytes        int64          `json:"rx_bytes"`
-	TxBytes        int64          `json:"tx_bytes"`
-	ObservedAt     time.Time      `json:"observed_at"`
+	Version        string
+	TUN            bool
+	BackendState   string
+	HaveNodeKey    bool
+	AuthURL        string
+	IPs            []string
+	Health         []string
+	Tailnet        string
+	MagicDNSSuffix string
+	CurrentTailnet *Tailnet
+	CertDomains    []string
+	ExtraRecords   []DNSRecord
+	ClientVersion  *ClientVersion
+	Self           *Peer
+	Peers          []Peer
+	RxBytes        int64
+	TxBytes        int64
+	ObservedAt     time.Time
 }
 
 func (c *Client) Status(ctx context.Context) (Status, error) {
@@ -240,18 +252,18 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 }
 
 type Config struct {
-	WantRunning            bool     `json:"want_running"`
-	Hostname               string   `json:"hostname"`
-	AcceptDNS              bool     `json:"accept_dns"`
-	AcceptRoutes           bool     `json:"accept_routes"`
-	ShieldsUp              bool     `json:"shields_up"`
-	ExitNode               string   `json:"exit_node"`
-	ExitNodeID             string   `json:"exit_node_id"`
-	ExitNodeAllowLANAccess bool     `json:"exit_node_allow_lan_access"`
-	AdvertiseRoutes        []string `json:"advertise_routes"`
-	AdvertiseExitNode      bool     `json:"advertise_exit_node"`
-	SNATEnabled            bool     `json:"snat_enabled"`
-	RelayServerPort        *uint16  `json:"relay_server_port"`
+	WantRunning            bool
+	Hostname               string
+	AcceptDNS              bool
+	AcceptRoutes           bool
+	ShieldsUp              bool
+	ExitNode               string
+	ExitNodeID             string
+	ExitNodeAllowLANAccess bool
+	AdvertiseRoutes        []string
+	AdvertiseExitNode      bool
+	SNATEnabled            bool
+	RelayServerPort        *uint16
 	exitRoutes             []string
 }
 
@@ -296,36 +308,27 @@ func (c *Client) Config(ctx context.Context) (Config, error) {
 	return result, nil
 }
 
-// Pointer fields distinguish an omitted setting from false or an empty value.
-type ConfigUpdate struct {
-	Hostname               *string   `json:"hostname"`
-	AcceptDNS              *bool     `json:"accept_dns"`
-	AcceptRoutes           *bool     `json:"accept_routes"`
-	ShieldsUp              *bool     `json:"shields_up"`
-	ExitNode               *string   `json:"exit_node"`
-	ExitNodeAllowLANAccess *bool     `json:"exit_node_allow_lan_access"`
-	AdvertiseRoutes        *[]string `json:"advertise_routes"`
-	AdvertiseExitNode      *bool     `json:"advertise_exit_node"`
+// configUpdate builds a "tailscale set" command for the exit-node role and
+// subnet routes. Pointer fields distinguish an omitted setting from false or
+// an empty value.
+type configUpdate struct {
+	ExitNode               *string
+	ExitNodeAllowLANAccess *bool
+	AdvertiseRoutes        *[]string
+	AdvertiseExitNode      *bool
 }
 
-func (u ConfigUpdate) args() ([]string, error) {
+func (u configUpdate) args() ([]string, error) {
 	args := []string{"set"}
 	for _, option := range []struct {
 		name  string
 		value *bool
 	}{
-		{"accept-dns", u.AcceptDNS}, {"accept-routes", u.AcceptRoutes}, {"shields-up", u.ShieldsUp},
 		{"exit-node-allow-lan-access", u.ExitNodeAllowLANAccess}, {"advertise-exit-node", u.AdvertiseExitNode},
 	} {
 		if option.value != nil {
 			args = append(args, "--"+option.name+"="+strconv.FormatBool(*option.value))
 		}
-	}
-	if u.Hostname != nil {
-		if !hostnamePattern.MatchString(*u.Hostname) {
-			return nil, fmt.Errorf("%w: hostname must be a DNS label of 1–63 characters", ErrInvalidConfig)
-		}
-		args = append(args, "--hostname="+*u.Hostname)
 	}
 	if u.ExitNode != nil {
 		// Only addresses and DNS names are accepted, never arbitrary CLI flags.
@@ -356,53 +359,6 @@ func (u ConfigUpdate) args() ([]string, error) {
 		return nil, fmt.Errorf("%w: provide at least one setting", ErrInvalidConfig)
 	}
 	return args, nil
-}
-
-func (c *Client) UpdateConfig(ctx context.Context, update ConfigUpdate) error {
-	// Even legacy configuration endpoints cannot change the appliance's role.
-	if (update.AdvertiseExitNode != nil && !*update.AdvertiseExitNode) ||
-		(update.ExitNode != nil && *update.ExitNode != "") ||
-		(update.ExitNodeAllowLANAccess != nil && *update.ExitNodeAllowLANAccess) {
-		return fmt.Errorf("%w: this device must advertise itself as an exit node and cannot use another exit node", ErrInvalidConfig)
-	}
-	args, err := update.args()
-	if err != nil {
-		return err
-	}
-	return c.mutateWithSubnetChoice(ctx, update.AdvertiseRoutes != nil, args...)
-}
-
-func (c *Client) Up(ctx context.Context) error {
-	// A bare up preserves an authenticated node's existing preferences. Even
-	// --timeout opts into the CLI's flag reconciliation, so use our context
-	// deadline instead of passing any flags.
-	return c.mutate(ctx, "up")
-}
-
-func (c *Client) Down(ctx context.Context) error {
-	return c.mutate(ctx, "down")
-}
-
-func (c *Client) mutate(ctx context.Context, args ...string) error {
-	return c.mutateWithSubnetChoice(ctx, false, args...)
-}
-
-func (c *Client) mutateWithSubnetChoice(ctx context.Context, subnetChoice bool, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	if subnetChoice {
-		if err := c.claimSubnetChoice(ctx); err != nil {
-			return err
-		}
-	}
-	_, err := c.run(ctx, args...)
-	return err
 }
 
 func nonNil(values []string) []string {

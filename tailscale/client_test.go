@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/labstack/echo/v5"
 )
 
 type runnerFunc func(context.Context, string, ...string) ([]byte, error)
@@ -121,43 +118,25 @@ func TestConfigDoesNotExposeKeys(t *testing.T) {
 	}
 }
 
-func TestPartialConfigUpdate(t *testing.T) {
-	var calls [][]string
-	c := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		calls = append(calls, args)
-		return nil, nil
-	}))
-	var update ConfigUpdate
-	if err := json.Unmarshal([]byte(`{"accept_dns":false,"exit_node":"","advertise_routes":[]}`), &update); err != nil {
-		t.Fatal(err)
+func TestConfigUpdateArgs(t *testing.T) {
+	empty, off, on := "", false, true
+	noRoutes := []string{}
+	args, err := configUpdate{ExitNode: &empty, ExitNodeAllowLANAccess: &off, AdvertiseExitNode: &on, AdvertiseRoutes: &noRoutes}.args()
+	want := []string{"set", "--exit-node-allow-lan-access=false", "--advertise-exit-node=true", "--exit-node=", "--advertise-routes="}
+	if err != nil || !reflect.DeepEqual(args, want) {
+		t.Fatalf("args = %v, %v; want %v", args, err, want)
 	}
-	if err := c.UpdateConfig(context.Background(), update); err != nil {
-		t.Fatal(err)
-	}
-	want := [][]string{{"set", "--accept-dns=false", "--exit-node=", "--advertise-routes="}}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("got %v, want %v", calls, want)
-	}
-	for _, data := range []string{`{}`, `null`, `{"hostname":"--reset"}`, `{"exit_node":"$(touch /tmp/bad)"}`, `{"advertise_routes":["192.168.1.1/24"]}`, `{"advertise_routes":["0.0.0.0/0"]}`, `{"advertise_routes":["bad"]}`} {
-		var invalid ConfigUpdate
-		if err := json.Unmarshal([]byte(data), &invalid); err != nil {
-			t.Fatal(err)
+	injection := "$(touch /tmp/bad)"
+	for name, update := range map[string]configUpdate{
+		"empty":           {},
+		"flag exit node":  {ExitNode: &injection},
+		"host bits":       {AdvertiseRoutes: &[]string{"192.168.1.1/24"}},
+		"default route":   {AdvertiseRoutes: &[]string{"0.0.0.0/0"}},
+		"malformed route": {AdvertiseRoutes: &[]string{"bad"}},
+	} {
+		if _, err := update.args(); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("%s: err = %v, want ErrInvalidConfig", name, err)
 		}
-		if err := c.UpdateConfig(context.Background(), invalid); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("invalid config accepted: %s", data)
-		}
-	}
-	if len(calls) != 1 {
-		t.Fatal("invalid requests executed commands")
-	}
-	if err := c.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Down(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(calls[1], []string{"up"}) || !reflect.DeepEqual(calls[2], []string{"down"}) {
-		t.Fatalf("unexpected controls: %v", calls)
 	}
 }
 
@@ -170,18 +149,7 @@ func TestTimeoutAndUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("secret diagnostic") }))
-	e := echo.New()
-	c.Register(e.Group("/api/tailscale"))
-	w := httptest.NewRecorder()
-	e.ServeHTTP(w, httptest.NewRequest("GET", "/api/tailscale/status", nil))
-	if w.Code != 503 || strings.Contains(w.Body.String(), "secret diagnostic") {
-		t.Fatalf("unsafe error: %d %s", w.Code, w.Body.String())
-	}
-	w = httptest.NewRecorder()
-	r := httptest.NewRequest("PATCH", "/api/tailscale/config", strings.NewReader(`{"unknown":true}`))
-	r.Header.Set("Content-Type", "application/json")
-	e.ServeHTTP(w, r)
-	if w.Code != 400 {
-		t.Fatalf("unknown field accepted: %d", w.Code)
+	if _, err := c.Status(context.Background()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("command failure = %v, want ErrUnavailable", err)
 	}
 }

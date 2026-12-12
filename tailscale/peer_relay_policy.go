@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -23,19 +22,6 @@ var (
 )
 
 const relayCapability = "tailscale.com/cap/relay"
-
-type peerRelayPolicy struct {
-	load func(context.Context) (OAuthCredentials, error)
-	api  *oauthRoutes
-}
-
-// WithPeerRelayPolicy installs the policy writer before the client is shared.
-// Tokens and cloud writes use the same mutation lock as local settings and
-// credential changes. Merely reading relay settings never changes policy.
-func (c *Client) WithPeerRelayPolicy(load func(context.Context) (OAuthCredentials, error), client *http.Client) *Client {
-	c.relayPolicy = &peerRelayPolicy{load: load, api: newOAuthRoutes(client)}
-	return c
-}
 
 type relayPolicyTarget struct{ tailnet, deviceID, ip string }
 
@@ -69,13 +55,15 @@ func peerRelayTarget(status Status) (relayPolicyTarget, error) {
 }
 
 func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
-	p := c.relayPolicy
+	// Tokens and cloud writes use the same mutation lock as local settings and
+	// credential changes. Merely reading relay settings never changes policy.
+	p := c.api
 	if p == nil || p.load == nil {
 		return ErrPeerRelayCredentials
 	}
 	credential, err := p.load(ctx)
 	if err != nil || credential.ClientID == "" || credential.ClientSecret == "" {
-		p.api.forget()
+		p.forget()
 		return ErrPeerRelayCredentials
 	}
 	status, err := c.Status(ctx)
@@ -100,7 +88,7 @@ func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
 		latest, err := peerRelayTarget(latestStatus)
 		return err == nil && latest == target
 	}
-	if err := p.ensure(ctx, credential, target, current); err != nil {
+	if err := p.ensurePeerRelayGrant(ctx, credential, target, current); err != nil {
 		return err
 	}
 	if !current() {
@@ -109,43 +97,32 @@ func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
 	return nil
 }
 
-func (p *peerRelayPolicy) request(ctx context.Context, method, path, token, etag string, body []byte) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, method, tailscaleAPI+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, "", ErrPeerRelayPolicy
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/hujson")
+// relayRequest reads or conditionally writes the tailnet policy file.
+func (a *apiClient) relayRequest(ctx context.Context, method, path, token, etag string, body []byte) ([]byte, string, error) {
+	headers := map[string]string{"Accept": "application/hujson"}
 	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/hujson")
-		req.Header.Set("If-Match", etag)
+		headers["Content-Type"] = "application/hujson"
+		headers["If-Match"] = etag
 	}
-	response, err := p.api.http.Do(req)
-	if err != nil {
+	status, data, responseETag, err := a.send(ctx, method, path, token, headers, body)
+	switch {
+	case err != nil:
 		return nil, "", ErrPeerRelayPolicy
-	}
-	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusUnauthorized:
-		p.api.forget()
+	case status == http.StatusUnauthorized:
+		a.forget()
 		return nil, "", ErrPeerRelayCredentials
-	case http.StatusForbidden, http.StatusNotFound:
+	case status == http.StatusForbidden || status == http.StatusNotFound:
 		return nil, "", ErrPeerRelayCredentials
-	case http.StatusPreconditionFailed, http.StatusConflict:
+	case status == http.StatusPreconditionFailed || status == http.StatusConflict:
 		return nil, "", ErrPeerRelayPolicyConflict
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	case status < 200 || status >= 300:
 		return nil, "", ErrPeerRelayPolicy
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
-	if err != nil || len(data) > 1<<20 {
-		return nil, "", ErrPeerRelayPolicy
-	}
-	return data, response.Header.Get("ETag"), nil
+	return data, responseETag, nil
 }
 
-func (p *peerRelayPolicy) ensure(ctx context.Context, credential OAuthCredentials, target relayPolicyTarget, current func() bool) error {
-	token, err := p.api.accessTokenForScope(ctx, credential, "policy_file")
+func (a *apiClient) ensurePeerRelayGrant(ctx context.Context, credential OAuthCredentials, target relayPolicyTarget, current func() bool) error {
+	token, err := a.accessToken(ctx, credential, "policy_file")
 	if err != nil {
 		if errors.Is(err, errApprovalCredentials) || errors.Is(err, errApprovalPermission) {
 			return ErrPeerRelayCredentials
@@ -154,7 +131,7 @@ func (p *peerRelayPolicy) ensure(ctx context.Context, credential OAuthCredential
 	}
 	// Use the daemon's actual tailnet, never the token's default tailnet ("-").
 	path := "/tailnet/" + url.PathEscape(target.tailnet) + "/acl"
-	data, etag, err := p.request(ctx, http.MethodGet, path, token, "", nil)
+	data, etag, err := a.relayRequest(ctx, http.MethodGet, path, token, "", nil)
 	if err != nil {
 		return err
 	}
@@ -172,10 +149,10 @@ func (p *peerRelayPolicy) ensure(ctx context.Context, credential OAuthCredential
 	if !current() {
 		return ErrPeerRelayIdentity
 	}
-	if _, _, err := p.request(ctx, http.MethodPost, path, token, etag, updated); err != nil {
+	if _, _, err := a.relayRequest(ctx, http.MethodPost, path, token, etag, updated); err != nil {
 		return err
 	}
-	after, _, err := p.request(ctx, http.MethodGet, path, token, "", nil)
+	after, _, err := a.relayRequest(ctx, http.MethodGet, path, token, "", nil)
 	if err != nil {
 		return err
 	}

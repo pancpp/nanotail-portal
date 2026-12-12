@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/pancpp/nanotail-portal/conf"
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
 
@@ -44,9 +43,5 @@ func Init(ctx context.Context) {
 }
 
 func logoutTailscale(ctx context.Context) error {
-	timeout, err := time.ParseDuration(conf.GetString("tailscale_timeout"))
-	if err != nil || timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	return tailscale.NewClient(conf.GetString("tailscale_binary"), conf.GetString("tailscale_socket"), timeout, nil).Logout(ctx)
+	return tailscale.NewClientFromConfig().Logout(ctx)
 }

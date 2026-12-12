@@ -128,7 +128,7 @@ func (f *relayPolicyFixture) client(t *testing.T) *Client {
 			t.Fatalf("unexpected CLI call %v", args)
 			return nil, nil
 		}
-	})).WithPeerRelayPolicy(relayTestCredentials, f.httpClient(t))
+	})).WithOAuth(relayTestCredentials, f.httpClient(t))
 }
 
 func TestPeerRelayPolicyLifecycle(t *testing.T) {
@@ -181,7 +181,7 @@ func TestPeerRelayPolicyLifecycle(t *testing.T) {
 	if err := c.UpdateOAuthCredentials(t.Context(), func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if c.relayPolicy.api.token != "" {
+	if len(c.api.tokens) != 0 {
 		t.Fatal("cached token survived credential update")
 	}
 }
@@ -193,12 +193,12 @@ func TestPeerRelayPolicyFailures(t *testing.T) {
 		want      error
 		posts     int
 	}{
-		{"no configuration", func(_ *relayPolicyFixture, c *Client) { c.relayPolicy = nil }, ErrPeerRelayCredentials, 0},
+		{"no configuration", func(_ *relayPolicyFixture, c *Client) { c.api = nil }, ErrPeerRelayCredentials, 0},
 		{"no credentials", func(_ *relayPolicyFixture, c *Client) {
-			c.relayPolicy.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+			c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 		}, ErrPeerRelayCredentials, 0},
 		{"credential read fails", func(_ *relayPolicyFixture, c *Client) {
-			c.relayPolicy.load = func(context.Context) (OAuthCredentials, error) {
+			c.api.load = func(context.Context) (OAuthCredentials, error) {
 				return OAuthCredentials{}, errors.New("private database")
 			}
 		}, ErrPeerRelayCredentials, 0},
@@ -217,7 +217,7 @@ func TestPeerRelayPolicyFailures(t *testing.T) {
 		}, ErrPeerRelayIdentity, 0},
 		{"credentials changed", func(f *relayPolicyFixture, c *Client) {
 			f.afterRead = func() {
-				c.relayPolicy.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+				c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 			}
 		}, ErrPeerRelayIdentity, 0},
 		{"redirect blocked", func(f *relayPolicyFixture, _ *Client) { f.failWrite = 307 }, ErrPeerRelayPolicy, 1},
@@ -326,7 +326,7 @@ func TestPeerRelayPolicySerializesCredentialRemoval(t *testing.T) {
 		synctest.Wait()
 		go func() {
 			removed <- c.UpdateOAuthCredentials(t.Context(), func(context.Context) error {
-				c.relayPolicy.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+				c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 				return nil
 			})
 		}()
@@ -347,7 +347,7 @@ func TestPeerRelayPolicySerializesCredentialRemoval(t *testing.T) {
 		if err := c.SetPeerRelay(t.Context(), true, 40001); !errors.Is(err, ErrPeerRelayCredentials) {
 			t.Fatal(err)
 		}
-		if len(f.requests) != requests || c.relayPolicy.api.token != "" {
+		if len(f.requests) != requests || len(c.api.tokens) != 0 {
 			t.Fatal("cloud access after credential removal")
 		}
 	})

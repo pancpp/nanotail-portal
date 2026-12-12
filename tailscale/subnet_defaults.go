@@ -46,10 +46,10 @@ func (c *Client) claimSubnetChoice(ctx context.Context) error {
 	return nil
 }
 
-// EnsureSubnetDefaults advertises the local LAN once, without a browser visit.
+// ensureSubnetDefaults advertises the local LAN once, without a browser visit.
 // Existing/custom routes are adopted unchanged. Missing LAN or Tailscale is
 // retried later, but a saved choice (including off) is never auto-enabled again.
-func (c *Client) EnsureSubnetDefaults(ctx context.Context) error {
+func (c *Client) ensureSubnetDefaults(ctx context.Context) error {
 	if c.subnetDefaults == nil {
 		return nil
 	}

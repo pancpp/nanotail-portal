@@ -18,10 +18,10 @@ func exitNodeConfigured(prefs Config) bool {
 	return hasExitNodeRoutes(prefs) && prefs.ExitNode == "" && prefs.ExitNodeID == "" && !prefs.ExitNodeAllowLANAccess
 }
 
-// EnsureExitNode reconciles the appliance's fixed role. It never logs in,
+// ensureExitNode reconciles the appliance's fixed role. It never logs in,
 // starts a paused daemon, changes OS forwarding, or replaces subnet routes.
 // The same lock as user mutations prevents races with logout and route changes.
-func (c *Client) EnsureExitNode(ctx context.Context) error {
+func (c *Client) ensureExitNode(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	select {
@@ -53,7 +53,7 @@ func (c *Client) EnsureExitNode(ctx context.Context) error {
 		return nil
 	}
 	address, allowLAN, advertise := "", false, true
-	args, err := (ConfigUpdate{ExitNode: &address, ExitNodeAllowLANAccess: &allowLAN, AdvertiseExitNode: &advertise}).args()
+	args, err := (configUpdate{ExitNode: &address, ExitNodeAllowLANAccess: &allowLAN, AdvertiseExitNode: &advertise}).args()
 	if err != nil {
 		return ErrRoutingApply
 	}
@@ -71,7 +71,7 @@ func (c *Client) EnsureExitNode(ctx context.Context) error {
 // retry reads fresh state first, so an uncertain write is not blindly repeated.
 func (c *Client) MaintainRouting(ctx context.Context) {
 	maintainExitNode(ctx, func(ctx context.Context) error {
-		return errors.Join(c.EnsureExitNode(ctx), c.EnsureSubnetDefaults(ctx), c.EnsureRouteApproval(ctx))
+		return errors.Join(c.ensureExitNode(ctx), c.ensureSubnetDefaults(ctx), c.ensureRouteApproval(ctx))
 	}, func(err error) {
 		log.Printf("(routing) unable to ensure advertisements or approval: %v", err)
 	})

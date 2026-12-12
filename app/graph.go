@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"time"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/errcode"
@@ -15,7 +14,6 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/pancpp/nanotail-portal/app/graph"
 	"github.com/pancpp/nanotail-portal/auth"
-	"github.com/pancpp/nanotail-portal/conf"
 	"github.com/pancpp/nanotail-portal/database"
 	"github.com/pancpp/nanotail-portal/device"
 	"github.com/pancpp/nanotail-portal/tailscale"
@@ -26,16 +24,11 @@ import (
 )
 
 func newTailscaleClient() *tailscale.Client {
-	timeout, err := time.ParseDuration(conf.GetString("tailscale_timeout"))
-	if err != nil || timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	return tailscale.NewClient(conf.GetString("tailscale_binary"), conf.GetString("tailscale_socket"), timeout, nil).
+	return tailscale.NewClientFromConfig().
 		WithSubnetDefaults(database.NewRoutingDefaultsStore(database.DB()), func(ctx context.Context) ([]string, error) {
 			host, err := device.NewReader().RoutingStatus(ctx)
 			return host.DefaultSubnetRoutes, err
-		}).WithRouteApproval(loadRoutingCredentials, nil).
-		WithPeerRelayPolicy(loadRoutingCredentials, nil)
+		}).WithOAuth(loadRoutingCredentials, nil)
 }
 
 func newGraphQLServer() *handler.Server {

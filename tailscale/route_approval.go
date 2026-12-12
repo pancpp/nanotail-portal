@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"regexp"
 	"slices"
 	"sync"
@@ -23,20 +22,13 @@ var approvalDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 type RouteApproval struct{ State, Message string }
 
+// routeApproval holds the published approval snapshot shared with read-only
+// queries. WithOAuth creates it with the API client.
 type routeApproval struct {
-	load func(context.Context) (OAuthCredentials, error)
-	api  *oauthRoutes
-	// Only the published snapshot is shared with read-only queries.
 	mu          sync.RWMutex
 	fingerprint [32]byte
 	result      RouteApproval
 	nextCheck   time.Time
-}
-
-// WithRouteApproval is configured before sharing the client.
-func (c *Client) WithRouteApproval(load func(context.Context) (OAuthCredentials, error), client *http.Client) *Client {
-	c.approval = &routeApproval{load: load, api: newOAuthRoutes(client)}
-	return c
 }
 
 func approvalTarget(credential OAuthCredentials, status Status, prefs Config) (string, []string, [32]byte, error) {
@@ -68,7 +60,7 @@ func (c *Client) routeApprovalStatus(ctx context.Context, status Status, prefs C
 	if a == nil {
 		return disabledApproval()
 	}
-	credential, err := a.load(ctx)
+	credential, err := c.api.load(ctx)
 	if err != nil {
 		return RouteApproval{approvalError, "Unable to read saved OAuth credentials. Check the portal database."}
 	}
@@ -96,10 +88,10 @@ func (a *routeApproval) publish(fingerprint [32]byte, result RouteApproval, dela
 	a.fingerprint, a.result, a.nextCheck = fingerprint, result, time.Now().Add(delay)
 }
 
-// EnsureRouteApproval runs after default advertisements, independently of browsers.
+// ensureRouteApproval runs after default advertisements, independently of browsers.
 // Changed credentials, device identity, or routes bypass the retry delay. Unchanged
 // failures wait a minute; successful approvals are rechecked every five minutes.
-func (c *Client) EnsureRouteApproval(ctx context.Context) error {
+func (c *Client) ensureRouteApproval(ctx context.Context) error {
 	a := c.approval
 	if a == nil {
 		return nil
@@ -115,13 +107,13 @@ func (c *Client) EnsureRouteApproval(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	credential, err := a.load(ctx)
+	credential, err := c.api.load(ctx)
 	if err != nil {
-		a.api.forget()
+		c.api.forget()
 		return errors.New("Unable to read saved OAuth credentials for route approval")
 	}
 	if credential.ClientID == "" || credential.ClientSecret == "" {
-		a.api.forget()
+		c.api.forget()
 		a.publish([32]byte{}, disabledApproval(), 0)
 		return nil
 	}
@@ -148,7 +140,7 @@ func (c *Client) EnsureRouteApproval(ctx context.Context) error {
 	// The shared mutation lock serializes portal changes. Also re-read before the
 	// cloud write to detect daemon/credential changes made outside this process.
 	current := func() bool {
-		latestCredential, err := a.load(ctx)
+		latestCredential, err := c.api.load(ctx)
 		if err != nil {
 			return false
 		}
@@ -163,7 +155,7 @@ func (c *Client) EnsureRouteApproval(ctx context.Context) error {
 		_, _, latest, err := approvalTarget(latestCredential, latestStatus, latestPrefs)
 		return err == nil && latest == fingerprint
 	}
-	err = a.api.approve(ctx, credential, deviceID, routes, current)
+	err = c.api.approveRoutes(ctx, credential, deviceID, routes, current)
 	result, delay := RouteApproval{approvalApproved, "Tailscale confirmed approval for this device's exit node and current subnet advertisements. Access rules and client settings still apply."}, 5*time.Minute
 	if err != nil {
 		result, delay = RouteApproval{approvalError, err.Error()}, time.Minute
@@ -193,12 +185,9 @@ func (c *Client) UpdateOAuthCredentials(ctx context.Context, update func(context
 	if err := update(ctx); err != nil {
 		return err
 	}
-	if c.approval != nil {
-		c.approval.api.forget()
+	if c.api != nil {
+		c.api.forget()
 		c.approval.publish([32]byte{}, RouteApproval{}, 0)
-	}
-	if c.relayPolicy != nil {
-		c.relayPolicy.api.forget()
 	}
 	return nil
 }

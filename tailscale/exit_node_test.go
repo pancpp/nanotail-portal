@@ -86,7 +86,7 @@ func TestEnsureExitNode(t *testing.T) {
 					return nil, nil
 				}
 			}))
-			err := client.EnsureExitNode(t.Context())
+			err := client.ensureExitNode(t.Context())
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err=%v want=%v", err, tc.want)
 			}
@@ -126,10 +126,10 @@ func TestEnsureExitNodeUncertainWriteReadsBeforeRetry(t *testing.T) {
 			return nil, nil
 		}
 	}))
-	if err := client.EnsureExitNode(t.Context()); !errors.Is(err, ErrRoutingApply) {
+	if err := client.ensureExitNode(t.Context()); !errors.Is(err, ErrRoutingApply) {
 		t.Fatal(err)
 	}
-	if err := client.EnsureExitNode(t.Context()); err != nil {
+	if err := client.ensureExitNode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if writes != 1 {
@@ -144,13 +144,13 @@ func TestEnsureExitNodeMutationLockAndCancellation(t *testing.T) {
 			return nil, nil
 		}))
 		client.mutations <- struct{}{}
-		if err := client.EnsureExitNode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		if err := client.ensureExitNode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		<-client.mutations
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := client.EnsureExitNode(ctx); !errors.Is(err, context.Canceled) {
+		if err := client.ensureExitNode(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		if len(client.mutations) != 0 {
@@ -203,24 +203,4 @@ func TestMaintainExitNodeLifecycle(t *testing.T) {
 			t.Fatal("worker ran after shutdown")
 		}
 	})
-}
-
-func TestUpdateConfigCannotDisableExitNodeRole(t *testing.T) {
-	client := NewClient("fake", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
-		t.Fatal("role-changing input reached CLI")
-		return nil, nil
-	}))
-	for _, input := range []string{
-		`{"advertise_exit_node":false}`,
-		`{"exit_node":"100.64.0.9"}`,
-		`{"exit_node_allow_lan_access":true}`,
-	} {
-		var update ConfigUpdate
-		if err := json.Unmarshal([]byte(input), &update); err != nil {
-			t.Fatal(err)
-		}
-		if err := client.UpdateConfig(t.Context(), update); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("%s: %v", input, err)
-		}
-	}
 }

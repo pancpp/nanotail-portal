@@ -90,7 +90,7 @@ func TestSubnetDefaultsInitializeAndPersist(t *testing.T) {
 	if err != nil || !value.SubnetDefaultsPending || len(value.SubnetRoutes) != 0 {
 		t.Fatalf("%+v %v", value, err)
 	}
-	if err := client.EnsureSubnetDefaults(t.Context()); err != nil {
+	if err := client.ensureSubnetDefaults(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"set", "--exit-node-allow-lan-access=false", "--advertise-exit-node=true", "--exit-node=", "--advertise-routes=192.168.42.0/24,fd00::/64"}
@@ -104,7 +104,7 @@ func TestSubnetDefaultsInitializeAndPersist(t *testing.T) {
 	// A new client/process and a changed LAN must not rewrite the saved choice.
 	restarted := defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { t.Fatal("redetected initialized LAN"); return nil, nil })
 	commands := daemon.commands
-	if err := restarted.EnsureSubnetDefaults(t.Context()); err != nil {
+	if err := restarted.ensureSubnetDefaults(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if daemon.commands != commands {
@@ -115,7 +115,7 @@ func TestSubnetDefaultsInitializeAndPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted = defaultSubnetClient(store, daemon, detect)
-	if err := restarted.EnsureSubnetDefaults(t.Context()); err != nil {
+	if err := restarted.ensureSubnetDefaults(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(daemon.writes) != 2 || len(daemon.routes) != 0 {
@@ -127,7 +127,7 @@ func TestSubnetDefaultsPreserveExistingRoutes(t *testing.T) {
 	store := &memorySubnetDefaults{}
 	daemon := &defaultSubnetDaemon{routes: []string{"10.20.0.0/16"}}
 	client := defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { t.Fatal("detected LAN over existing routes"); return nil, nil })
-	if err := client.EnsureSubnetDefaults(t.Context()); err != nil {
+	if err := client.ensureSubnetDefaults(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !store.configured || len(daemon.writes) != 0 || daemon.routes[0] != "10.20.0.0/16" {
@@ -161,7 +161,7 @@ func TestSubnetDefaultsWaitForReadiness(t *testing.T) {
 				}
 				return tc.routes, tc.detectErr
 			})
-			if err := client.EnsureSubnetDefaults(t.Context()); !errors.Is(err, tc.want) {
+			if err := client.ensureSubnetDefaults(t.Context()); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v want %v", err, tc.want)
 			}
 			if len(daemon.writes) != 0 || store.configured {
@@ -170,7 +170,7 @@ func TestSubnetDefaultsWaitForReadiness(t *testing.T) {
 			daemon.state = "Running"
 			daemon.noKey = false
 			client = defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { return []string{"192.168.42.0/24"}, nil })
-			if err := client.EnsureSubnetDefaults(t.Context()); err != nil {
+			if err := client.ensureSubnetDefaults(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if !store.configured || len(daemon.writes) != 1 {
@@ -192,7 +192,7 @@ func TestSubnetDefaultsErrorsAndFreshReadRetry(t *testing.T) {
 			}
 			daemon := &defaultSubnetDaemon{failAt: stage}
 			client := defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { return []string{"192.168.42.0/24"}, nil })
-			err := client.EnsureSubnetDefaults(t.Context())
+			err := client.ensureSubnetDefaults(t.Context())
 			if err == nil || strings.Contains(err.Error(), "private") || store.configured {
 				t.Fatalf("err=%v configured=%v", err, store.configured)
 			}
@@ -203,7 +203,7 @@ func TestSubnetDefaultsErrorsAndFreshReadRetry(t *testing.T) {
 			store.readErr = nil
 			store.writeErr = nil
 			daemon.failAt = ""
-			if err := client.EnsureSubnetDefaults(t.Context()); err != nil {
+			if err := client.ensureSubnetDefaults(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if !store.configured {
@@ -217,34 +217,26 @@ func TestSubnetDefaultsErrorsAndFreshReadRetry(t *testing.T) {
 }
 
 func TestExplicitSubnetChoiceWinsBeforeAutomaticSetup(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		for _, failWrite := range []bool{false, true} {
-			store := &memorySubnetDefaults{}
-			daemon := &defaultSubnetDaemon{}
-			if failWrite {
-				daemon.failAt = "set"
-			}
-			client := defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { t.Fatal("explicit choice lost"); return nil, nil })
-			var err error
-			if legacy {
-				empty := []string{}
-				err = client.UpdateConfig(t.Context(), ConfigUpdate{AdvertiseRoutes: &empty})
-			} else {
-				err = client.SetRouting(t.Context(), nil)
-			}
-			if (err != nil) != failWrite {
-				t.Fatalf("unexpected explicit write: %v", err)
-			}
-			if !store.configured {
-				t.Fatal("explicit off was not persisted before command")
-			}
-			daemon.failAt = ""
-			if err := client.EnsureSubnetDefaults(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if len(daemon.writes) != 1 || len(daemon.routes) != 0 {
-				t.Fatal("default overrode explicit off")
-			}
+	for _, failWrite := range []bool{false, true} {
+		store := &memorySubnetDefaults{}
+		daemon := &defaultSubnetDaemon{}
+		if failWrite {
+			daemon.failAt = "set"
+		}
+		client := defaultSubnetClient(store, daemon, func(context.Context) ([]string, error) { t.Fatal("explicit choice lost"); return nil, nil })
+		err := client.SetRouting(t.Context(), nil)
+		if (err != nil) != failWrite {
+			t.Fatalf("unexpected explicit write: %v", err)
+		}
+		if !store.configured {
+			t.Fatal("explicit off was not persisted before command")
+		}
+		daemon.failAt = ""
+		if err := client.ensureSubnetDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(daemon.writes) != 1 || len(daemon.routes) != 0 {
+			t.Fatal("default overrode explicit off")
 		}
 	}
 }
@@ -273,13 +265,13 @@ func TestSubnetDefaultsUseMutationLockAndCancellation(t *testing.T) {
 		daemon := &defaultSubnetDaemon{}
 		client := defaultSubnetClient(store, daemon, nil)
 		client.mutations <- struct{}{}
-		if err := client.EnsureSubnetDefaults(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		if err := client.ensureSubnetDefaults(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		<-client.mutations
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := client.EnsureSubnetDefaults(ctx); !errors.Is(err, context.Canceled) {
+		if err := client.ensureSubnetDefaults(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		if daemon.commands != 0 || store.marks != 0 || len(client.mutations) != 0 {
