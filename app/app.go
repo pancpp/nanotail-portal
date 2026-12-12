@@ -20,7 +20,6 @@ import (
 	"github.com/pancpp/nanotail-portal/conf"
 	"github.com/pancpp/nanotail-portal/database"
 	"github.com/pancpp/nanotail-portal/device"
-	"github.com/pancpp/nanotail-portal/factoryreset"
 	"github.com/pancpp/nanotail-portal/tailscale"
 	"github.com/pancpp/nanotail-portal/traffic"
 	"github.com/pancpp/nanotail-portal/upgrade"
@@ -39,14 +38,13 @@ type Runtime struct {
 // gRuntime is the running portal that Init starts and Shutdown stops.
 var gRuntime *Runtime
 
-// Init loads the JWT signing key, starts the RECOVERY-button monitor, the HTTP
-// server and the background workers. Call it once after database migrations.
+// Init loads the JWT signing key, configures package tailscale, and starts the
+// HTTP server and the background workers. Call it once after database migrations.
 // ctx bounds the workers; stop everything with Shutdown.
 func Init(ctx context.Context) error {
 	if err := auth.Init(); err != nil {
 		return err
 	}
-	// Factory reset logs out through tailscale, so configure it first.
 	tailscale.Init(tailscale.Options{
 		SubnetDefaults: database.NewRoutingDefaultsStore(database.DB()),
 		DetectSubnets: func(ctx context.Context) ([]string, error) {
@@ -55,7 +53,6 @@ func Init(ctx context.Context) error {
 		},
 		LoadOAuth: loadRoutingCredentials,
 	})
-	factoryreset.Init(ctx)
 	runtime, err := start(ctx)
 	if err != nil {
 		return err

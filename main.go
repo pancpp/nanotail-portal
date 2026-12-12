@@ -12,6 +12,7 @@ import (
 	"github.com/pancpp/nanotail-portal/app"
 	"github.com/pancpp/nanotail-portal/conf"
 	"github.com/pancpp/nanotail-portal/database"
+	"github.com/pancpp/nanotail-portal/factoryreset"
 	"github.com/pancpp/nanotail-portal/logger"
 	"github.com/pancpp/nanotail-portal/migrations"
 	"github.com/pancpp/nanotail-portal/upgrade"
@@ -70,6 +71,9 @@ func run() error {
 	if err := app.Init(ctx); err != nil {
 		return err
 	}
+	// RECOVERY button monitor. A reset logs out through package tailscale,
+	// which app.Init configures.
+	factoryreset.Init(ctx)
 	readyErr := upgrade.MarkReady(ctx)
 	if readyErr != nil {
 		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
