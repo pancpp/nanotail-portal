@@ -23,7 +23,6 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/database"
-	"github.com/pancpp/nanotail-portal/factoryreset"
 	"github.com/pancpp/nanotail-portal/maintenance"
 	"github.com/pancpp/nanotail-portal/upgrade"
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -258,75 +257,64 @@ func TestUpgradeInstallErrorsDoNotExposeInternalDetails(t *testing.T) {
 func TestMaintenanceBlocksNewWorkButAllowsAuthenticatedUpgradeStatus(t *testing.T) {
 	e, admin := setupLoginApp(t)
 	var gate maintenance.Gate
-	reset := factoryreset.NewController(func() error { return nil }, &gate)
 	source := &upgradeAPISource{}
 	service := upgrade.NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
 	installer := upgrade.NewInstaller(upgrade.InstallerOptions{StateDir: t.TempDir(), Gate: &gate, ValidateHost: func(context.Context) error { return nil }}, nil, "linux", "arm64")
 	service.SetInstaller(installer)
-	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, reset: reset, installer: installer})
-	e.Use(maintenanceMiddleware(reset, installer))
+	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, installer: installer})
+	e.Use(maintenanceMiddleware(installer))
 	token := testAuthorization(t, admin.PID)
-	for _, operation := range []string{"reset", "install"} {
-		if operation == "reset" {
-			if err := reset.Accept(); err != nil {
-				t.Fatal(err)
-			}
-		} else if !gate.TryAcquire(operation) {
-			t.Fatal("cannot acquire install gate")
-		}
-		for _, test := range []struct {
-			query, name, field string
-			variables          any
-		}{
-			{upgradeStatusQuery, "UpgradeStatus", "upgradeStatus", nil},
-			{`query Progress { progress: upgradeStatus { currentVersion } }`, "Progress", "progress", nil},
-			{`query Progress { ...Status } fragment Status on Query { progress: upgradeStatus { currentVersion } }`, "Progress", "progress", nil},
-			{`query Progress { ... on Query { progress: upgradeStatus { currentVersion } } }`, "Progress", "progress", nil},
-			{`query Progress($skip: Boolean!) { upgradeStatus { currentVersion } portalVersion @skip(if: $skip) }`, "Progress", "upgradeStatus", map[string]any{"skip": true}},
-			{`query Progress($include: Boolean!) { upgradeStatus { currentVersion } portalVersion @include(if: $include) }`, "Progress", "upgradeStatus", map[string]any{"include": false}},
-			{`query UpgradeStatus { portalVersion } query Progress { upgradeStatus { currentVersion } }`, "Progress", "upgradeStatus", nil},
-			{`query Progress { upgradeStatus { currentVersion } } mutation Other { checkForUpdates { currentVersion } }`, "Progress", "upgradeStatus", nil},
-		} {
-			requireUpgradeSuccess(t, upgradeGraphQLRequest(t, e, test.query, test.name, test.variables, token), test.field)
-		}
-		for _, test := range []struct {
-			query, name string
-			variables   any
-		}{
-			{`query UpgradeStatus { portalVersion }`, "UpgradeStatus", nil},
-			{`query Progress { upgradeStatus { currentVersion } portalVersion }`, "Progress", nil},
-			{`query Progress { ...Mixed } fragment Mixed on Query { upgradeStatus { currentVersion } portalVersion }`, "Progress", nil},
-			{`query Progress($skip: Boolean!) { upgradeStatus { currentVersion } portalVersion @skip(if: $skip) }`, "Progress", map[string]any{"skip": false}},
-			{`query Progress($include: Boolean!) { upgradeStatus { currentVersion } portalVersion @include(if: $include) }`, "Progress", map[string]any{"include": true}},
-			{`query Progress { upgradeStatus @skip(if: true) { currentVersion } }`, "Progress", nil},
-			{upgradeCheckMutation, "CheckForUpdates", nil},
-			{upgradeDownloadMutation, "DownloadUpgrade", map[string]any{"version": "v2.0.0"}},
-			{upgradeInstallMutation, "InstallUpgrade", map[string]any{"version": "v2.0.0", "sha256": strings.Repeat("ab", 32)}},
-			{`query Progress { upgradeStatus { currentVersion } } mutation UpgradeStatus { checkForUpdates { currentVersion } }`, "UpgradeStatus", nil},
-			{`query Progress { upgradeStatus { currentVersion } } query Other { portalVersion }`, "Other", nil},
-		} {
-			requireUpgradeError(t, upgradeGraphQLRequest(t, e, test.query, test.name, test.variables, token), "MAINTENANCE", "in progress")
-		}
-		response := upgradeGraphQLRequest(t, e, upgradeStatusQuery, "UpgradeStatus", nil, "")
-		if response.Code != http.StatusUnauthorized {
-			t.Fatalf("maintenance bypassed JWT: HTTP %d", response.Code)
-		}
-		requireUpgradeError(t, upgradeGraphQLRequest(t, e, upgradeStatusQuery, "UpgradeStatus", nil, testAuthorization(t, 99999)), "", auth.ErrUnauthorized.Error())
-		for _, path := range []string{"/", "/api/v1/upgrade", "/api/v1/upgrade/check"} {
-			response = appRequest(e, http.MethodGet, path, "", token)
-			if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "5" {
-				t.Fatalf("%s admitted non-GraphQL request %s: HTTP %d", operation, path, response.Code)
-			}
-		}
-		if source.checked != 0 || source.opened != 0 {
-			t.Fatal("maintenance admitted a release-source operation")
-		}
-		if operation == "reset" {
-			reset.RetryAllowed()
-		} else {
-			gate.Release(operation)
+	if !gate.TryAcquire("install") {
+		t.Fatal("cannot acquire install gate")
+	}
+	for _, test := range []struct {
+		query, name, field string
+		variables          any
+	}{
+		{upgradeStatusQuery, "UpgradeStatus", "upgradeStatus", nil},
+		{`query Progress { progress: upgradeStatus { currentVersion } }`, "Progress", "progress", nil},
+		{`query Progress { ...Status } fragment Status on Query { progress: upgradeStatus { currentVersion } }`, "Progress", "progress", nil},
+		{`query Progress { ... on Query { progress: upgradeStatus { currentVersion } } }`, "Progress", "progress", nil},
+		{`query Progress($skip: Boolean!) { upgradeStatus { currentVersion } portalVersion @skip(if: $skip) }`, "Progress", "upgradeStatus", map[string]any{"skip": true}},
+		{`query Progress($include: Boolean!) { upgradeStatus { currentVersion } portalVersion @include(if: $include) }`, "Progress", "upgradeStatus", map[string]any{"include": false}},
+		{`query UpgradeStatus { portalVersion } query Progress { upgradeStatus { currentVersion } }`, "Progress", "upgradeStatus", nil},
+		{`query Progress { upgradeStatus { currentVersion } } mutation Other { checkForUpdates { currentVersion } }`, "Progress", "upgradeStatus", nil},
+	} {
+		requireUpgradeSuccess(t, upgradeGraphQLRequest(t, e, test.query, test.name, test.variables, token), test.field)
+	}
+	for _, test := range []struct {
+		query, name string
+		variables   any
+	}{
+		{`query UpgradeStatus { portalVersion }`, "UpgradeStatus", nil},
+		{`query Progress { upgradeStatus { currentVersion } portalVersion }`, "Progress", nil},
+		{`query Progress { ...Mixed } fragment Mixed on Query { upgradeStatus { currentVersion } portalVersion }`, "Progress", nil},
+		{`query Progress($skip: Boolean!) { upgradeStatus { currentVersion } portalVersion @skip(if: $skip) }`, "Progress", map[string]any{"skip": false}},
+		{`query Progress($include: Boolean!) { upgradeStatus { currentVersion } portalVersion @include(if: $include) }`, "Progress", map[string]any{"include": true}},
+		{`query Progress { upgradeStatus @skip(if: true) { currentVersion } }`, "Progress", nil},
+		{upgradeCheckMutation, "CheckForUpdates", nil},
+		{upgradeDownloadMutation, "DownloadUpgrade", map[string]any{"version": "v2.0.0"}},
+		{upgradeInstallMutation, "InstallUpgrade", map[string]any{"version": "v2.0.0", "sha256": strings.Repeat("ab", 32)}},
+		{`query Progress { upgradeStatus { currentVersion } } mutation UpgradeStatus { checkForUpdates { currentVersion } }`, "UpgradeStatus", nil},
+		{`query Progress { upgradeStatus { currentVersion } } query Other { portalVersion }`, "Other", nil},
+	} {
+		requireUpgradeError(t, upgradeGraphQLRequest(t, e, test.query, test.name, test.variables, token), "MAINTENANCE", "in progress")
+	}
+	response := upgradeGraphQLRequest(t, e, upgradeStatusQuery, "UpgradeStatus", nil, "")
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("maintenance bypassed JWT: HTTP %d", response.Code)
+	}
+	requireUpgradeError(t, upgradeGraphQLRequest(t, e, upgradeStatusQuery, "UpgradeStatus", nil, testAuthorization(t, 99999)), "", auth.ErrUnauthorized.Error())
+	for _, path := range []string{"/", "/api/v1/upgrade", "/api/v1/upgrade/check"} {
+		response = appRequest(e, http.MethodGet, path, "", token)
+		if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "5" {
+			t.Fatalf("install admitted non-GraphQL request %s: HTTP %d", path, response.Code)
 		}
 	}
+	if source.checked != 0 || source.opened != 0 {
+		t.Fatal("maintenance admitted a release-source operation")
+	}
+	gate.Release("install")
 }
 
 type installAcknowledgementRecorder struct {
@@ -421,7 +409,7 @@ func TestUpgradeInstallAcknowledgesBeforeSchedulingEvenIfClientDisconnects(t *te
 				t.Fatal(err)
 			}
 			initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, installer: installer})
-			e.Use(maintenanceMiddleware(nil, installer))
+			e.Use(maintenanceMiddleware(installer))
 			query := upgradeInstallMutation
 			if disconnected {
 				query = `mutation InstallUpgrade($version: String!, $sha256: String!) { ...Install checkForUpdates @skip(if: true) { currentVersion } } fragment Install on Mutation { committed: installUpgrade(version: $version, sha256: $sha256) { accepted installation { id version phase } } }`

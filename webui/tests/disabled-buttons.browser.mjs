@@ -4,7 +4,6 @@ import { writeFile } from 'node:fs/promises'
 export async function checkDisabledButtons({evaluate, send, waitFor, click, fill, pause}) {
   const bubble = '.button-tooltip__reason:popover-open'
   const peerSave = '.peer-relay-settings button[type=submit]'
-  const resetSave = '.factory-reset-dialog button[type=submit]'
   const visible = message => waitFor(`document.querySelector(${JSON.stringify(bubble)})?.textContent.trim() === ${JSON.stringify(message)}`)
   const focus = selector => evaluate(`(() => {
     const button=document.querySelector(${JSON.stringify(selector)});
@@ -133,33 +132,6 @@ export async function checkDisabledButtons({evaluate, send, waitFor, click, fill
     await visible('Renewal is disabled because node-key expiry is disabled.')
     await covered()
 
-    // Tooltips remain above native modal dialogs; Escape dismisses only the tooltip.
-    await evaluate("location.hash='#/settings'")
-    await waitFor("Boolean(document.querySelector('.factory-reset-settings button'))")
-    await click('Factory reset')
-    await waitFor("Boolean(document.querySelector('.factory-reset-dialog[open]'))")
-    // Opening a modal makes the old hover target inert. Chrome can send
-    // pointerover from that target without first delivering pointerout to it.
-    await evaluate(`document.querySelector('.factory-reset-dialog .reset-form button').parentElement.dispatchEvent(
-      new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse',relatedTarget:document.querySelector('main')})
-    )`)
-    await visible('Confirm that you understand the data loss and have local access.')
-    await press('Escape')
-    await waitFor(`!document.querySelector(${JSON.stringify(bubble)})`)
-    await moveTo('.factory-reset-dialog .reset-form button')
-    await visible('Confirm that you understand the data loss and have local access.')
-    assert.ok(await evaluate(`(() => {const el=document.querySelector(${JSON.stringify(bubble)}),r=el.getBoundingClientRect();return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el})()`), 'tooltip hidden behind dialog')
-    await press('Escape')
-    assert.equal(await evaluate("Boolean(document.querySelector('.factory-reset-dialog[open]'))"),true,'tooltip Escape closed its dialog')
-    await evaluate("document.querySelector('.reset-acknowledgement input').click()")
-    await click('Continue to final confirmation')
-    await focus(resetSave)
-    await visible('Type RESET exactly to confirm.')
-    await fill('reset-confirmation','RESET'); await focus(resetSave)
-    await visible('Enter your current portal password.')
-    await fill('reset-password','fixture-only-password')
-    await waitFor(`!document.querySelector(${JSON.stringify(resetSave)}).disabled && !document.querySelector(${JSON.stringify(bubble)})`)
-    await evaluate("document.querySelector('button[aria-label=\"Close factory reset dialog\"]').click()")
     assert.equal(await evaluate('window.apiWrites.length'),writes,'tooltip interactions sent a mutation')
   } finally {
     await evaluate("if(window.tooltipOriginalFetch){window.fetch=window.tooltipOriginalFetch;window.releaseTooltipRead?.()}")
@@ -168,5 +140,5 @@ export async function checkDisabledButtons({evaluate, send, waitFor, click, fill
     await evaluate("location.hash='#/access-control'")
     await waitFor("Boolean(document.getElementById('routing-subnets'))")
   }
-  console.log('PASS: disabled-button reasons, hover/focus/touch, keyboard guards, live translation, modal layering, Escape, loading and mobile bounds')
+  console.log('PASS: disabled-button reasons, hover/focus/touch, keyboard guards, live translation, Escape, loading and mobile bounds')
 }

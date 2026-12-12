@@ -26,7 +26,7 @@ func TestUpgradeMaintenanceChecksPersistedOperations(t *testing.T) {
 	if err := initAPIsWithClient(e, newTailscaleClient(), graphQLServices{upgrades: service, installer: installer}); err != nil {
 		t.Fatal(err)
 	}
-	e.Use(maintenanceMiddleware(nil, installer))
+	e.Use(maintenanceMiddleware(installer))
 	token := testAuthorization(t, admin.PID)
 	request := func(document string, cached bool) *httptest.ResponseRecorder {
 		t.Helper()

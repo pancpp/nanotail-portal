@@ -50,7 +50,7 @@ days. There is no `/me` or `/logout` API, so ordinary sign-out only clears the l
 The backend loads its signing key from `nanotail-portal.key` in its data directory
 (default `/srv/nanotail-portal/data`, configurable with `--data-dir` or
 `NANOTAIL_DATA_DIR`), generating a new random
-key if missing or empty. Normal restarts preserve sessions; factory reset
+key if missing or empty. Normal restarts preserve sessions; a factory reset
 deletes this key so all old JWTs are rejected after restart.
 
 The browser storage key is `nanotail_access_token`. After upgrading from the old
@@ -69,27 +69,8 @@ Successful changes keep the current session because existing JWTs are not revoke
 
 ### Factory reset
 
-**Settings → Factory reset** shows two confirmations: acknowledge irreversible
-data loss and access without Tailscale, then type `RESET` and enter the current administrator
-password. Closing either step sends no reset request. The final action posts
-`{ confirmed: true, confirmation: "RESET", password }` with bearer authentication
-to `/api/v1/factory-reset`. Only HTTP 202 with `accepted: true` means accepted,
-not completed. Duplicate clicks are blocked and requests are never retried.
-
-Acceptance or an uncertain response removes `nanotail_access_token` and redirects
-to login with recovery guidance. A definite rejection leaves the session usable
-and clears the password/confirmation fields. The outcome message lives in the
-authentication provider so the sign-out redirect does not erase it.
-
-The backend logs out of Tailscale, clears the default `nanotail-portal.yml`,
-`nanotail-portal.sqlite3` and `logs` targets, deletes `nanotail-portal.key`, and restarts itself. If logout fails, it
-preserves local data. Custom paths and unsafe filesystem targets are refused.
-After a successful reset the account is `admin / admin`. Reopen the usual
-nginx-served portal address and change the default password. The dialog warns
-about temporary downtime and requires access that does not depend on Tailscale;
-it does not direct users to the internal backend listener.
-The new signing key revokes all existing JWTs, including those in other browsers.
-LAN configuration reset and remote OAuth revocation are not part of this operation.
+The WebUI has no factory reset. Hold the device's RECOVERY button for 15
+seconds instead; see the root README's Factory reset section.
 
 ## Tailscale sign-in and credentials
 
@@ -264,7 +245,7 @@ relay settings** before another attempt; writes are never automatically retried.
 
 **Overview → Tailscale status → Configure** opens **Network**, which also
 contains LAN IPv4 settings. OAuth client credentials are in **Settings**, before
-Change password and Factory reset. All sidebar tabs
+Change password and software upgrades. All sidebar tabs
 support direct links and active navigation states.
 
 **Network → Tailnet connection** reads `tailscaleConnection` on entry and with

@@ -125,7 +125,7 @@ export async function checkLocalization({evaluate, send, waitFor, click, fill, p
     await noOverflow('Chinese ' + slug)
   }
 
-  // Reset requires both confirmations and the exact untranslated RESET token.
+  // Settings validation messages are translated without sending a mutation.
   await evaluate("location.hash='#/settings'")
   await waitFor("document.querySelector('h1')?.textContent === '设置'")
   await fill('current-password','existing-password')
@@ -133,26 +133,6 @@ export async function checkLocalization({evaluate, send, waitFor, click, fill, p
   await fill('confirm-password','different-password')
   await click('更新密码')
   await waitFor("document.querySelector('.password-change-form [role=alert]')?.textContent.includes('两次输入的新密码不一致')")
-  await click('恢复出厂设置')
-  await waitFor("Boolean(document.querySelector('.factory-reset-dialog[open]'))")
-  const resetText = await evaluate("document.querySelector('#reset-description').textContent")
-  for (const value of ['nanotail-portal.yml','nanotail-portal.sqlite3','logs','nanotail-portal.key']) assert.ok(resetText.includes(value))
-  assert.equal(await evaluate("document.querySelector('.factory-reset-dialog .danger-button').disabled"), true)
-  await evaluate("document.querySelector('.reset-acknowledgement input').click()")
-  await click('继续进行最终确认')
-  await waitFor("Boolean(document.getElementById('reset-confirmation'))")
-  await fill('reset-confirmation','重置')
-  await fill('reset-password','existing-password')
-  assert.equal(await evaluate("document.querySelector('.reset-form button[type=submit]').disabled"), true)
-  await fill('reset-confirmation','RESET')
-  assert.equal(await evaluate("document.querySelector('.reset-form button[type=submit]').disabled"), false)
-  // A real cross-tab language event also preserves the active confirmation.
-  await evaluate("localStorage.setItem('nanotail_language','en');window.dispatchEvent(new StorageEvent('storage',{key:'nanotail_language',newValue:'en'}))")
-  await waitFor("document.querySelector('#reset-title')?.textContent === 'Confirm factory reset'")
-  assert.equal(await evaluate("document.getElementById('reset-confirmation').value"), 'RESET')
-  assert.equal(await evaluate("document.getElementById('reset-password').value"), 'existing-password')
-  await evaluate("document.querySelector('[aria-label=\"Close factory reset dialog\"]').click()")
-  await waitFor("!document.querySelector('dialog[open]')")
   assert.equal(await evaluate("window.apiWrites.length"), mutations, 'language/help/validation triggered a mutation')
   assert.equal(await evaluate("localStorage.getItem('nanotail_access_token')"), jwt, 'language switch changed the JWT')
 
@@ -192,5 +172,5 @@ export async function checkLocalization({evaluate, send, waitFor, click, fill, p
   await choose('en')
   assert.equal(await evaluate("document.querySelector('.language-selector select').value"), 'en', 'blocked storage disabled the selector')
   assert.equal(await evaluate("window.apiWrites.length"), 0, 'fresh language selection triggered a mutation')
-  console.log('PASS: Chinese/English switching, browser detection and persistence, blocked storage, safe interpolation, unchanged drafts/credentials, translated status/history/guides/login, reset confirmations, no action side effects, and responsive layout')
+  console.log('PASS: Chinese/English switching, browser detection and persistence, blocked storage, safe interpolation, unchanged drafts/credentials, translated status/history/guides/login, no action side effects, and responsive layout')
 }

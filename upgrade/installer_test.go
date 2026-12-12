@@ -704,12 +704,16 @@ func TestInstallerPrunesUnreferencedReleasesBeforeExtracting(t *testing.T) {
 	f := newInstallerFixture(t, false)
 	releases := filepath.Join(f.root, "releases")
 	older := filepath.Join(releases, "0.9.0")
+	factory := filepath.Join(releases, "0.1.0")
 	rolledBack := filepath.Join(releases, "1.5.0-0123456789ab-ABCDEFGH")
 	interrupted := filepath.Join(releases, ".extract-ABCDEFGH")
-	for _, directory := range []string{older, rolledBack, interrupted} {
+	for _, directory := range []string{older, factory, rolledBack, interrupted} {
 		writeIntegrationFixture(t, filepath.Join(directory, APPLICATION), []byte("unused release"))
 	}
 	if err := os.Symlink(filepath.Join("releases", "0.9.0"), filepath.Join(f.root, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("releases", "0.1.0"), filepath.Join(f.root, "factory")); err != nil {
 		t.Fatal(err)
 	}
 	note := filepath.Join(releases, "operator-note.txt")
@@ -718,7 +722,7 @@ func TestInstallerPrunesUnreferencedReleasesBeforeExtracting(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx := f.prepare(t)
-	for _, kept := range []string{f.previous, older, tx.NextRelease, note, filepath.Join(releases, "alias")} {
+	for _, kept := range []string{f.previous, older, factory, tx.NextRelease, note, filepath.Join(releases, "alias")} {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Errorf("referenced or unexpected entry removed: %s: %v", kept, err)
 		}

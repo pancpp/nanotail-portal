@@ -18,7 +18,6 @@ import (
 	"github.com/pancpp/nanotail-portal/conf"
 	"github.com/pancpp/nanotail-portal/database"
 	"github.com/pancpp/nanotail-portal/device"
-	"github.com/pancpp/nanotail-portal/factoryreset"
 	"github.com/pancpp/nanotail-portal/tailscale"
 	"github.com/pancpp/nanotail-portal/traffic"
 	"github.com/pancpp/nanotail-portal/upgrade"
@@ -45,7 +44,6 @@ func newGraphQLServer() *handler.Server {
 
 type graphQLServices struct {
 	upgrades  *upgrade.Service
-	reset     *factoryreset.Controller
 	installer *upgrade.Installer
 }
 

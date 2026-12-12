@@ -339,18 +339,21 @@ func (i *Installer) Prepare(ctx context.Context, archive *os.File, version, dige
 	return &result, nil
 }
 
-// pruneReleases removes release directories that neither current nor previous
-// references, such as releases replaced by earlier upgrades, releases that were
+// pruneReleases removes release directories that current, previous and factory
+// do not reference, such as releases replaced by earlier upgrades, releases that were
 // rolled back, and interrupted extractions. Call it only while holding the
 // installation state lock with no transaction pending, so no release that a
 // journal names can be removed. Unexpected files and symlinks are left alone.
 func pruneReleases(root, current string) error {
 	keep := map[string]bool{current: true}
-	previous, err := filepath.EvalSymlinks(filepath.Join(root, "previous"))
-	if err == nil && releaseWithinRoot(root, previous) {
-		keep[previous] = true
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	// factory is the release a RECOVERY-button factory reset restores.
+	for _, link := range []string{"previous", "factory"} {
+		release, err := filepath.EvalSymlinks(filepath.Join(root, link))
+		if err == nil && releaseWithinRoot(root, release) {
+			keep[release] = true
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	releases := filepath.Join(root, "releases")
 	parent, err := os.OpenRoot(releases)

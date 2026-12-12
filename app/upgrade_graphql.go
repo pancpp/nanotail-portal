@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	errGraphQLMaintenance = errors.New("Upgrade installation or factory reset is in progress")
+	errGraphQLMaintenance = errors.New("Upgrade installation is in progress")
 	errInstallOperation   = errors.New("Install an upgrade in a separate mutation containing only installUpgrade")
 )
 
@@ -22,8 +22,7 @@ func configureUpgradeOperations(server *handler.Server, services graphQLServices
 		reject := func(err error) graphql.ResponseHandler {
 			return graphql.OneShot(&graphql.Response{Errors: gqlerror.List{presentGraphQLError(ctx, err)}})
 		}
-		pending := (services.reset != nil && services.reset.Pending()) || (services.installer != nil && services.installer.Pending())
-		if pending {
+		if services.installer != nil && services.installer.Pending() {
 			if operation.Operation.Operation != ast.Query || len(fields) == 0 {
 				return reject(errGraphQLMaintenance)
 			}

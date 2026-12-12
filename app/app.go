@@ -36,13 +36,17 @@ type Runtime struct {
 	routingDone   chan struct{}
 }
 
-// Init initializes application services in order. Call it once after reset
-// recovery and database migrations, before starting HTTP services.
-func Init() error {
-	return auth.Init()
+// Init initializes application services in order. Call it once after database
+// migrations, before starting HTTP services. ctx bounds background monitors.
+func Init(ctx context.Context) error {
+	if err := auth.Init(); err != nil {
+		return err
+	}
+	factoryreset.Init(ctx)
+	return nil
 }
 
-func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*upgrade.Installer) (*Runtime, error) {
+func Start(ctx context.Context, installers ...*upgrade.Installer) (*Runtime, error) {
 	if len(auth.GetJwtSignKey()) == 0 {
 		return nil, fmt.Errorf("JWT signing key must be initialized before starting HTTP services")
 	}
@@ -65,12 +69,11 @@ func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*u
 	}
 	upgrades.SetInstaller(installer)
 	client := newTailscaleClient()
-	if err := initAPIsWithClient(e, client, graphQLServices{upgrades: upgrades, reset: reset, installer: installer}); err != nil {
+	if err := initAPIsWithClient(e, client, graphQLServices{upgrades: upgrades, installer: installer}); err != nil {
 		return nil, err
 	}
-	initFactoryResetAPI(e, reset)
 	// Stop admitting new work before shutdown drains already-running handlers.
-	e.Use(maintenanceMiddleware(reset, installer))
+	e.Use(maintenanceMiddleware(installer))
 
 	listener, err := net.Listen("tcp", conf.GetString("http_listen_addr"))
 	if err != nil {
@@ -120,17 +123,13 @@ func Start(ctx context.Context, reset *factoryreset.Controller, installers ...*u
 	return runtime, nil
 }
 
-func maintenanceMiddleware(reset *factoryreset.Controller, installer *upgrade.Installer) echo.MiddlewareFunc {
+func maintenanceMiddleware(installer *upgrade.Installer) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			// GraphQL admits only upgradeStatus selections during maintenance,
 			// after JWT authentication and operation parsing.
 			if c.Request().Method == http.MethodPost && c.Request().URL.Path == "/api/v1/query" {
 				return next(c)
-			}
-			if reset != nil && reset.Pending() {
-				c.Response().Header().Set("Retry-After", "5")
-				return echo.NewHTTPError(http.StatusServiceUnavailable, "Factory reset is in progress")
 			}
 			if installer != nil && installer.Pending() {
 				c.Response().Header().Set("Retry-After", "5")

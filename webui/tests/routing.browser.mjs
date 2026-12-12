@@ -213,7 +213,7 @@ try {
   assert.equal(await evaluate("document.getElementById('routing-subnet-enabled').checked"),false)
   assert.equal(await evaluate("window.routingFixture.subnetDefaultsPending"),false)
 
-  // Network retains pause/resume only; signing out is covered by factory reset.
+  // Network retains pause/resume only; it has no sign-out control.
   await evaluate("location.hash='#/network'")
   await waitFor("Boolean(document.getElementById('tailnet-ack')) && Boolean(document.querySelector('.lan-settings .text-action'))")
   const discardStyle = await buttonStyle('Discard edits and use current values')

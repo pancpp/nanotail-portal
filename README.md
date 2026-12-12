@@ -26,69 +26,53 @@ released automatically on exit. The old `db` subcommands are no longer supported
 
 ### Factory reset
 
-**Settings → Factory reset** is restricted to portal administrators. First
-acknowledge the data-loss warning and access without Tailscale, then type `RESET` and enter
-the current portal password to confirm. Closing either confirmation makes no
-changes. The authenticated `POST /api/v1/factory-reset` endpoint requires both
-confirmation fields and verifies the administrator's password on the server.
+Hold the board's **RECOVERY** button for 15 seconds while the portal is running
+to restore the deployment in `/srv/nanotail-portal` to its factory state. There
+is no WebUI or API reset.
 
-The portal does not monitor the **RCRY (Recovery)** button or use it to trigger
-a reset. On NanoPi Zero2, FriendlyELEC's
-[bootloader handles this button before Linux starts](https://github.com/friendlyarm/uboot-rockchip/blob/c5c053fa55/arch/arm/mach-rockchip/boot_rkimg.c#L299)
-and can select recovery or USB download mode when held during power-on or reboot.
-This firmware behavior is independent of the WebUI factory reset. On an OverlayFS
-installation, recovery can boot the base system without the saved user-data
-layer, making installed software and settings appear missing.
+On NanoPi Zero2 the button (K2_RCRY) is wired to `SARADC_IN1_RECOVER`. The
+portal polls that ADC channel every 100 ms and treats a reading below 900 mV as
+pressed; the input idles near 1.8 V. Releasing the button, or a failed reading,
+restarts the 15-second count. After a reset is skipped, release the button and
+hold it again to retry. Other boards, and portals not running from
+`/srv/nanotail-portal/releases/<release>/nanotail-portal`, log that the reset is
+unavailable and run normally. FriendlyELEC's
+[bootloader also reads this button](https://github.com/friendlyarm/uboot-rockchip/blob/c5c053fa55/arch/arm/mach-rockchip/boot_rkimg.c#L299):
+holding it during power-on or reboot can select recovery or USB download mode,
+so do not hold it while the device restarts.
 
-WebUI factory reset has no dedicated LED indication. The normal VPN traffic
-LED worker follows the portal's usual shutdown and startup behavior; reset does
-not override brightness or force an LED pattern.
+The factory release is the `factory` symlink, `factory -> releases/<release>`.
+If it is missing, the portal creates it at startup from `current`, unless an
+upgrade is waiting for confirmation. Upgrades never prune the factory release.
 
-Reset diagnostics use the normal configured logger. To follow
-the default log file on the device:
+A reset:
 
-```sh
-sudo tail -F /srv/nanotail-portal/data/logs/nanotail-portal.log
-```
+1. Is skipped while an upgrade is being installed or waiting for confirmation.
+   It holds the upgrade installation lock until the portal exits, so no upgrade
+   can start during the reset.
+2. Runs `tailscale logout`. A failed logout is logged and the reset continues.
+3. Points `current` at the factory release, removes `previous`, and deletes every
+   other release. Without a valid factory release, it keeps the current release.
+4. Clears the upgrade state in `upgrade/` and everything in `data/`: the
+   configuration, database and SQLite sidecars, signing key, and logs.
+5. Exits, so systemd restarts the factory release with default settings.
 
-The `[factory-reset]` messages report reset stages. With
-`enable_console_log: true`, the normal logger also writes to the service journal,
-which can be followed with `sudo journalctl -u nanotail-portal.service -b -f`
-when using the supplied service unit.
-Factory reset clears the portal's file logs and restores default configuration.
-
-A reset clears `nanotail-portal.yml`, `nanotail-portal.sqlite3` (including SQLite journal/WAL
-sidecars), and all contents of `logs`; deletes `nanotail-portal.key`; runs `tailscale logout`; clears the
-initiating browser's saved JWT; and restarts the portal. The reset deliberately
-supports only these default paths in the data directory. Custom storage paths,
-symlinked targets, and hard-linked files are refused instead of risking unrelated
-data. No automatic backup is made.
-
-The portal acknowledges acceptance before disconnecting, drains active HTTP
-requests, stops traffic recording, and verifies Tailscale logout **before**
-clearing any files. If logout fails, local data is preserved and the portal
-resumes with its existing settings. On success it closes SQLite and logging,
-records reset intent, and replaces its own process (also works without systemd).
-The new process clears the files before initialization. An interrupted cleanup
-is resumed at the next startup; a cleanup error prevents serving partial state.
-Only one portal process may use a data directory at a time.
-
-The WebUI signs out on acceptance or an uncertain/disconnected response and
-never automatically retries this destructive operation. Acceptance does not
-guarantee completion: reopen your usual portal address over a connection that
-does not depend on Tailscale and verify the outcome before retrying.
-If the portal does not return, inspect its local service/journal output.
+Each step leaves a deployment that can start. The service unit and
+`nanotail-portal.nginx` keep the versions the last upgrade installed; OS/LAN
+configuration, Tailscale routing preferences, and remote OAuth clients are not
+changed.
 
 After reset, startup recreates the database and the `admin / admin` account.
-Change that password immediately. Users continue to access the WebUI through
-nginx at their usual portal address; factory reset does not change nginx
-configuration. The portal is temporarily unavailable during restart, and
-Tailscale access is lost, so have a connection that does not depend on Tailscale.
+Change that password immediately. The new signing key rejects all pre-reset
+JWTs. Tailscale access is lost, so have a connection that does not depend on
+Tailscale.
 
-OS/LAN configuration, remote OAuth clients and authorizations, backups, and
-Tailscale routing preferences are not additionally reset or revoked. Deleting
-`nanotail-portal.key` causes startup to generate a new signing key, so all pre-reset
-JWTs—including tokens saved in other browsers—are rejected after restart.
+The `[factory-reset]` log messages report each stage. The reset deletes the log
+file, so follow the service journal with `enable_console_log: true`:
+
+```sh
+sudo journalctl -u nanotail-portal.service -b -f
+```
 
 ## Application layout and configuration
 
@@ -101,6 +85,7 @@ The installed layout separates versioned executables from persistent data:
 │   └── v0.2.0/nanotail-portal
 ├── current  -> releases/v0.2.0
 ├── previous -> releases/v0.1.0
+├── factory  -> releases/v0.1.0
 └── data/
     ├── nanotail-portal.yml
     ├── nanotail-portal.sqlite3
@@ -112,9 +97,8 @@ The supplied `nanotail-portal.service` starts
 `/srv/nanotail-portal/current/nanotail-portal` with its working directory set to
 `/srv/nanotail-portal/data`. Application storage is resolved explicitly from the
 data directory, independently of the executable location and launch directory.
-The instance lock, reset recovery marker, and SQLite sidecars also live in `data/`.
-Factory reset only clears its allowed runtime files there; it preserves releases
-and the `current`/`previous` links.
+SQLite sidecars also live in `data/`. See [Factory reset](#factory-reset) for
+what a reset removes.
 
 The data directory is selected by `--data-dir`, then `NANOTAIL_DATA_DIR`, then the
 default `/srv/nanotail-portal/data`. It is a startup option, not a YAML setting.
@@ -134,7 +118,8 @@ them. `NANOTAIL_DATA_DIR` is supported separately for choosing the data director
 The default database is `data/nanotail-portal.sqlite3`; logs are written to
 `data/logs/nanotail-portal.log`, with rotation at 10 MB and three backups.
 Relative `database` and `log_dir` values are resolved inside the data directory;
-absolute custom storage paths remain supported but disable WebUI factory reset.
+absolute custom storage paths are supported, but factory reset only clears
+`/srv/nanotail-portal/data`.
 The signing key always lives in the selected data directory.
 
 Existing installations must be migrated explicitly while the portal is stopped:
@@ -214,7 +199,7 @@ data through GraphQL. It also manages OAuth credentials, LAN IPv4 settings, and
 this device’s exit-node and subnet-route advertisements. **Network** contains LAN IPv4 settings and
 the tailnet connection control; **Access control** contains exit-node
 and subnet-route advertisements. **Settings** contains OAuth client credentials, Change password, and
-the administrator-only, double-confirmed Factory reset.
+software upgrades.
 
 ### Tailnet connection
 
@@ -237,10 +222,8 @@ LAN or console access available to re-enable Tailscale after disconnecting.
 Command/request timeouts do not imply rollback. Unknown outcomes require a
 fresh read before another attempt; mutations are never retried automatically.
 
-Network has no standalone Tailscale logout button. **Settings → Factory reset**
-logs out of Tailscale as part of the full reset, which also erases portal data
-and restarts the portal. See [Factory reset](#factory-reset) for the confirmation
-steps and data-loss warning.
+Network has no standalone Tailscale logout button. A
+[factory reset](#factory-reset) logs out of Tailscale as part of the full reset.
 
 ### Exit node and subnet router
 
@@ -284,7 +267,7 @@ failures retry only after reading fresh Tailscale preferences.
 
 **Use local LAN** explicitly replaces the editable draft. Opening the page itself
 does not send routing writes; initialization runs independently in the backend.
-Factory reset clears the marker with the database. After signing in again, LAN
+Factory reset clears the marker with the database. After the restart, LAN
 defaults are applied if there are no existing advertised subnet routes.
 
 Routes accept up to 64 unique, canonical IPv4/IPv6 subnet CIDRs, one per line or
@@ -369,7 +352,7 @@ disconnect this browser, SSH, and other clients. Unknown outcomes require a fres
 read before retrying; browser subnet mutations are never retried or rolled back
 automatically. The background routing check also reads fresh state before any
 retry, so a lost response does not blindly repeat a successful write.
-Factory reset continues to leave OS forwarding/firewall configuration unchanged.
+Factory reset leaves OS forwarding/firewall configuration unchanged.
 
 ## API
 
@@ -433,8 +416,7 @@ checks that its executable is an AArch64 ELF for Linux/ARM64, and persists the
 installation transaction before returning GraphQL data containing
 `installUpgrade { accepted installation { id version phase } }`. This acknowledges acceptance, not
 completion. An interrupted response may still mean the request was accepted;
-read status before retrying. Duplicate installations and concurrent factory resets
-are rejected. `installUpgrade` must be the only selected root field in its
+read status before retrying. Duplicate installations are rejected. `installUpgrade` must be the only selected root field in its
 mutation. The response is written and flushed before shutdown is scheduled.
 Authenticated administrator queries selecting only `upgradeStatus` remain
 available until HTTP shutdown; other operations are rejected during maintenance.
@@ -500,7 +482,7 @@ archives, the extracted release, and retained previous releases. Packages are
 downloaded directly by the backend, without passing through the browser or
 nginx's request-body limit.
 
-Preparation blocks new work with a maintenance gate shared with factory reset.
+Preparation blocks new work with a maintenance gate.
 After flushing installation acceptance, the main process drains active HTTP
 requests and background workers and closes the database. It then applies changed
 service or nginx integration files, atomically updates the `previous` and `current` symlinks,
@@ -677,7 +659,7 @@ there is no built-in fallback key. The key is never returned by the API or logge
 and key files are ignored by Git. Protect this file and any copies of it.
 
 Normal restarts retain the same key and existing sessions. Factory reset deletes
-the key before initialization so the new key invalidates every previous JWT.
+the key, so the next startup's new key invalidates every previous JWT.
 The first upgrade from the old built-in signing key also requires signing in
 again; account passwords are unchanged.
 
@@ -900,7 +882,8 @@ after correcting a hardware/permission problem. No packages, GPIO exports, or
 persistent OS LED settings are changed.
 
 The worker temporarily takes over the LED and restores its brightness, trigger,
-and supported trigger parameters on graceful shutdown, including factory reset.
+and supported trigger parameters on graceful shutdown. A factory reset exits
+without this step; the restarted portal takes the LED over again.
 The standard `none`, `default-on`, `timer`, and `heartbeat` triggers are supported;
 other active triggers are left unchanged to avoid disrupting another service.
 See the [Linux LED interface documentation](https://docs.kernel.org/leds/leds-class.html).
@@ -1034,7 +1017,7 @@ the selection still works for the current page.
 
 Navigation, forms, dialogs, setup guides, known status/validation messages, and
 dates/durations follow the selected language. Technical values (addresses,
-credentials, commands, filenames, and the `RESET` confirmation phrase) are
+credentials, commands, and filenames) are
 unchanged. Unrecognized backend diagnostics retain their original text.
 
 Translations live in `webui/src/locales/zh-CN.ts`, keyed by English source
@@ -1144,8 +1127,7 @@ go vet ./...
 ```
 
 These checks do not require a frontend build. To also check embedded static
-assets and the factory-reset process in the release layout, build the frontend
-and enable the embedding tag:
+assets, build the frontend and enable the embedding tag:
 
 ```sh
 npm --prefix webui ci
