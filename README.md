@@ -488,8 +488,8 @@ requests and background workers and closes the database. It then applies changed
 service or nginx integration files, atomically updates the `previous` and `current` symlinks,
 and exits. Systemd's `Restart=always` starts the selected release. A shutdown or
 database-close failure prevents activation. Before extracting a new release,
-preparation removes release directories that neither `current` nor `previous`
-references, such as older releases, rolled-back releases, and interrupted
+preparation removes release directories that `current`, `previous` and `factory`
+do not reference, such as older releases, rolled-back releases, and interrupted
 extractions. Unexpected files and symlinks under `releases/` are left alone.
 
 Optional integration templates target

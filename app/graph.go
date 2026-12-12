@@ -43,8 +43,7 @@ func newGraphQLServer() *handler.Server {
 }
 
 type graphQLServices struct {
-	upgrades  *upgrade.Service
-	installer *upgrade.Installer
+	upgrades *upgrade.Service
 }
 
 func newGraphQLServerWithClient(client *tailscale.Client, options ...graphQLServices) *handler.Server {

@@ -23,7 +23,6 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/database"
-	"github.com/pancpp/nanotail-portal/maintenance"
 	"github.com/pancpp/nanotail-portal/upgrade"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
@@ -256,13 +255,13 @@ func TestUpgradeInstallErrorsDoNotExposeInternalDetails(t *testing.T) {
 
 func TestMaintenanceBlocksNewWorkButAllowsAuthenticatedUpgradeStatus(t *testing.T) {
 	e, admin := setupLoginApp(t)
-	var gate maintenance.Gate
+	var gate upgrade.Gate
 	source := &upgradeAPISource{}
 	service := upgrade.NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
 	installer := upgrade.NewInstaller(upgrade.InstallerOptions{StateDir: t.TempDir(), Gate: &gate, ValidateHost: func(context.Context) error { return nil }}, nil, "linux", "arm64")
 	service.SetInstaller(installer)
-	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, installer: installer})
-	e.Use(maintenanceMiddleware(installer))
+	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service})
+	e.Use(maintenanceMiddleware(service))
 	token := testAuthorization(t, admin.PID)
 	if !gate.TryAcquire("install") {
 		t.Fatal("cannot acquire install gate")
@@ -408,8 +407,8 @@ func TestUpgradeInstallAcknowledgesBeforeSchedulingEvenIfClientDisconnects(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, installer: installer})
-			e.Use(maintenanceMiddleware(installer))
+			initUpgradeTestAPI(t, e, graphQLServices{upgrades: service})
+			e.Use(maintenanceMiddleware(service))
 			query := upgradeInstallMutation
 			if disconnected {
 				query = `mutation InstallUpgrade($version: String!, $sha256: String!) { ...Install checkForUpdates @skip(if: true) { currentVersion } } fragment Install on Mutation { committed: installUpgrade(version: $version, sha256: $sha256) { accepted installation { id version phase } } }`
@@ -599,7 +598,7 @@ func TestUpgradeInstallMustBeSoleCollectedMutation(t *testing.T) {
 	service := upgrade.NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
 	installer := upgrade.NewInstaller(upgrade.InstallerOptions{StateDir: t.TempDir(), ValidateHost: func(context.Context) error { return nil }}, nil, "linux", "arm64")
 	service.SetInstaller(installer)
-	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service, installer: installer})
+	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service})
 	token := testAuthorization(t, admin.PID)
 	install := `installUpgrade(version:"v2.0.0", sha256:"` + strings.Repeat("ab", 32) + `") { accepted }`
 	for _, query := range []string{

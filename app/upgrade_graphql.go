@@ -22,7 +22,7 @@ func configureUpgradeOperations(server *handler.Server, services graphQLServices
 		reject := func(err error) graphql.ResponseHandler {
 			return graphql.OneShot(&graphql.Response{Errors: gqlerror.List{presentGraphQLError(ctx, err)}})
 		}
-		if services.installer != nil && services.installer.Pending() {
+		if services.upgrades.Busy() {
 			if operation.Operation.Operation != ast.Query || len(fields) == 0 {
 				return reject(errGraphQLMaintenance)
 			}

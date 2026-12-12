@@ -1,4 +1,4 @@
-package maintenance
+package upgrade
 
 import (
 	"sync"

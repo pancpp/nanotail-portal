@@ -1,9 +1,9 @@
-// Package maintenance coordinates operations that stop or replace the portal.
-package maintenance
+package upgrade
 
 import "sync"
 
-// Gate admits one maintenance operation at a time. Its zero value is ready to
+// Gate admits one installation at a time; while it is held, the portal is in
+// maintenance and only reports upgrade status. Its zero value is ready to
 // use. The owner keeps the gate until its operation finishes or is abandoned.
 type Gate struct {
 	mu        sync.Mutex

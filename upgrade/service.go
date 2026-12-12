@@ -29,6 +29,9 @@ var (
 	ErrBusy            = errors.New("Another upgrade operation is in progress")
 	ErrUnavailable     = errors.New("Online update checking is unavailable")
 	ErrVersionMismatch = errors.New("The package does not match the selected release")
+	ErrInvalidVersion  = errors.New("Select a valid release version")
+	// ErrNoService reports that Init has not created the upgrade service.
+	ErrNoService = errors.New("Upgrade management is unavailable on this device")
 )
 
 type Release struct {
@@ -121,6 +124,12 @@ func (s *Service) SetInstaller(installer *Installer) {
 	s.mu.Unlock()
 }
 
+// Busy reports an accepted installation; the portal then serves only upgrade
+// status until it restarts.
+func (s *Service) Busy() bool {
+	return s != nil && s.installationController().Pending()
+}
+
 func (s *Service) installationController() *Installer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,6 +205,9 @@ func (s *Service) check(ctx context.Context) error {
 }
 
 func (s *Service) Download(ctx context.Context, version string) (Status, error) {
+	if !ValidVersion(version) {
+		return s.Status(), ErrInvalidVersion
+	}
 	if !s.operation.TryLock() {
 		return s.Status(), ErrBusy
 	}

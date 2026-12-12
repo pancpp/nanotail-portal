@@ -2,22 +2,14 @@ package graph
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/pancpp/nanotail-portal/app/graph/model"
 	"github.com/pancpp/nanotail-portal/upgrade"
 )
 
-var (
-	ErrUpgradeAdmin = errors.New("Only portal administrators can manage upgrades")
-
-	errUpgradeVersion = errors.New("Select a valid release version")
-	errUpgradeService = errors.New("Upgrade management is unavailable on this device")
-)
+var ErrUpgradeAdmin = errors.New("Only portal administrators can manage upgrades")
 
 // upgradeOperationError limits upgrade-specific presentation to these resolvers.
 // Its cause remains available to server logging without exposing internal paths.
@@ -43,35 +35,7 @@ func UpgradeErrorDetails(err error) (message, code string, ok bool) {
 	if !errors.As(err, &operation) {
 		return "", "", false
 	}
-	for _, failure := range []struct {
-		cause   error
-		message string
-		code    string
-	}{
-		{errUpgradeVersion, "Select a valid release version", "UPGRADE_INVALID_VERSION"},
-		{errUpgradeService, "Upgrade management is unavailable on this device", "UPGRADE_UNAVAILABLE"},
-		{upgrade.ErrInvalidSelection, "Select the verified package version and SHA-256 digest", "UPGRADE_INVALID_SELECTION"},
-		{upgrade.ErrNoStagedPackage, "Download and verify an upgrade package before installing", "UPGRADE_NOT_STAGED"},
-		{upgrade.ErrInstallPending, "Another upgrade operation is in progress", "UPGRADE_BUSY"},
-		{upgrade.ErrMaintenanceBusy, "Another upgrade operation is in progress", "UPGRADE_BUSY"},
-		{upgrade.ErrInstallUnsupported, "Upgrade installation is not supported on this device", "UPGRADE_UNSUPPORTED"},
-		{upgrade.ErrInstallFailed, "Unable to prepare upgrade installation. Check local service logs.", "UPGRADE_INSTALL_FAILED"},
-		{upgrade.ErrUnavailable, "GitHub update checking is unavailable. Try again later.", "UPGRADE_UNAVAILABLE"},
-		{upgrade.ErrGitHubRateLimited, "GitHub's request limit was reached. Try again later.", "UPGRADE_RATE_LIMITED"},
-		{upgrade.ErrGitHubUnavailable, "Unable to contact GitHub Releases. Try again later.", "UPGRADE_GITHUB_UNAVAILABLE"},
-		{upgrade.ErrNoCompatiblePackage, "The latest GitHub release has no compatible package for this device.", "UPGRADE_NO_COMPATIBLE_PACKAGE"},
-		{upgrade.ErrBusy, "Another upgrade operation is in progress", "UPGRADE_BUSY"},
-		{upgrade.ErrTooLarge, "The upgrade package must be 128 MiB or smaller", "UPGRADE_TOO_LARGE"},
-		{upgrade.ErrInvalidPackage, "Package verification failed. The GitHub release package is not trusted or is incompatible with this device.", "UPGRADE_INVALID_PACKAGE"},
-		{upgrade.ErrVersionMismatch, "The release version changed. Check for updates again.", "UPGRADE_VERSION_MISMATCH"},
-		{context.Canceled, "The upgrade request timed out or was canceled", "UPGRADE_TIMEOUT"},
-		{context.DeadlineExceeded, "The upgrade request timed out or was canceled", "UPGRADE_TIMEOUT"},
-	} {
-		if errors.Is(operation.cause, failure.cause) {
-			return failure.message, failure.code, true
-		}
-	}
-	return "", "", false
+	return upgrade.PublicError(operation.cause)
 }
 
 func (r *queryResolver) upgradeStatus(ctx context.Context) (*upgrade.Status, error) {
@@ -79,7 +43,7 @@ func (r *queryResolver) upgradeStatus(ctx context.Context) (*upgrade.Status, err
 		return nil, err
 	}
 	if r.Upgrades == nil {
-		return nil, upgradeFailure(errUpgradeService)
+		return nil, upgradeFailure(upgrade.ErrNoService)
 	}
 	status := r.Upgrades.Status()
 	return &status, nil
@@ -90,7 +54,7 @@ func (r *mutationResolver) checkForUpdates(ctx context.Context) (*upgrade.Status
 		return nil, err
 	}
 	if r.Upgrades == nil {
-		return nil, upgradeFailure(errUpgradeService)
+		return nil, upgradeFailure(upgrade.ErrNoService)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -105,11 +69,8 @@ func (r *mutationResolver) downloadUpgrade(ctx context.Context, version string) 
 	if err := requireAdmin(ctx, ErrUpgradeAdmin); err != nil {
 		return nil, err
 	}
-	if !upgrade.ValidVersion(version) {
-		return nil, upgradeFailure(errUpgradeVersion)
-	}
 	if r.Upgrades == nil {
-		return nil, upgradeFailure(errUpgradeService)
+		return nil, upgradeFailure(upgrade.ErrNoService)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -124,15 +85,9 @@ func (r *mutationResolver) installUpgrade(ctx context.Context, version, digest s
 	if err := requireAdmin(ctx, ErrUpgradeAdmin); err != nil {
 		return nil, err
 	}
-	if !upgrade.ValidVersion(version) || len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
-		return nil, upgradeFailure(upgrade.ErrInvalidSelection)
-	}
-	if _, err := hex.DecodeString(digest); err != nil {
-		return nil, upgradeFailure(upgrade.ErrInvalidSelection)
-	}
 	request := queryContextValue(ctx)
 	if r.Upgrades == nil || request == nil || request.AfterResponse == nil {
-		return nil, upgradeFailure(errUpgradeService)
+		return nil, upgradeFailure(upgrade.ErrNoService)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

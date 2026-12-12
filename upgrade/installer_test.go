@@ -18,8 +18,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/pancpp/nanotail-portal/maintenance"
 )
 
 type installerFixture struct {
@@ -180,7 +178,7 @@ func (f *installerFixture) prepare(t *testing.T) *installTransaction {
 
 func (f *installerFixture) restarted(executable, boot string) *Installer {
 	options := f.installer.options
-	options.Executable, options.BootID, options.Gate = executable, boot, &maintenance.Gate{}
+	options.Executable, options.BootID, options.Gate = executable, boot, &Gate{}
 	return NewInstaller(options, []ed25519.PublicKey{f.public}, "linux", f.arch)
 }
 

@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -28,12 +27,14 @@ func main() {
 func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer cancel()
+
 	if conf.UpgradeRecovery() {
 		return upgrade.RunRecovery(ctx)
 	}
 	if err := conf.PrepareDataDir(); err != nil {
 		return err
 	}
+
 	// config
 	if err := conf.Init(); err != nil {
 		return err
@@ -47,19 +48,8 @@ func run() error {
 
 	log.Println("Hello, nanotail portal!")
 
-	executable, err := os.Executable()
-	if err != nil {
+	if err := upgrade.Init(ctx); err != nil {
 		return err
-	}
-	keys, err := upgrade.TrustedKeys()
-	if err != nil {
-		return err
-	}
-	installer := upgrade.NewInstaller(upgrade.InstallerOptions{
-		Executable: executable,
-	}, keys, runtime.GOOS, runtime.GOARCH)
-	if err := installer.BeforeStartup(ctx); err != nil {
-		return fmt.Errorf("upgrade startup recovery: %w", err)
 	}
 	if ctx.Err() != nil {
 		return nil
@@ -75,22 +65,22 @@ func run() error {
 	if err := app.Init(ctx); err != nil {
 		return err
 	}
-	runtime, err := app.Start(ctx, installer)
+	runtime, err := app.Start(ctx)
 	if err != nil {
 		return err
 	}
-	readyErr := installer.MarkReady(ctx)
+	readyErr := upgrade.MarkReady(ctx)
 	if readyErr != nil {
 		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = runtime.Shutdown(shutdownCtx)
 		stop()
-		return fmt.Errorf("confirm upgraded portal startup: %w", readyErr)
+		return readyErr
 	}
 	installRequested := false
 	select {
 	case <-ctx.Done():
 	case err = <-runtime.Errors():
-	case <-installer.Requests():
+	case <-upgrade.Requested():
 		installRequested = true
 		log.Print("[upgrade] draining portal requests and workers before activation")
 	}
@@ -103,19 +93,8 @@ func run() error {
 		return fmt.Errorf("stop portal before shutdown: %w", shutdownErr)
 	}
 	if installRequested {
-		if err := database.Close(); err != nil {
-			_ = installer.Abort(context.Background())
-			return fmt.Errorf("close database before upgrade: %w", err)
-		}
-		activateCtx, activateCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		err := installer.Activate(activateCtx)
-		activateCancel()
-		if err != nil {
-			return fmt.Errorf("activate upgrade; independent recovery will restore the prior release: %w", err)
-		}
-		log.Print("[upgrade] release activated; exiting for systemd restart")
-		return nil
+		return upgrade.Install(database.Close)
 	}
-	_ = installer.Abort(context.Background())
+	upgrade.Abort()
 	return err
 }

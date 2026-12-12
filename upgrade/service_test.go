@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/pancpp/nanotail-portal/maintenance"
 )
 
 func TestServiceInstallRequiresStagedSelection(t *testing.T) {
@@ -77,7 +75,7 @@ func TestServiceInstallRequiresStagedSelection(t *testing.T) {
 }
 
 func TestServiceMaintenanceExcludesCheckDownloadAndInstall(t *testing.T) {
-	var gate maintenance.Gate
+	var gate Gate
 	source := &serviceTestSource{}
 	service := NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
 	installer := NewInstaller(InstallerOptions{StateDir: t.TempDir(), Gate: &gate, ValidateHost: func(context.Context) error { return nil }}, nil, "linux", "arm64")

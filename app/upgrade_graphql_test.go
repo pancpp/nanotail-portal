@@ -9,13 +9,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/pancpp/nanotail-portal/maintenance"
 	"github.com/pancpp/nanotail-portal/upgrade"
 )
 
 func TestUpgradeMaintenanceChecksPersistedOperations(t *testing.T) {
 	e, admin := setupLoginApp(t)
-	var gate maintenance.Gate
+	var gate upgrade.Gate
 	source := &upgradeAPISource{}
 	service := upgrade.NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
 	installer := upgrade.NewInstaller(upgrade.InstallerOptions{
@@ -23,10 +22,10 @@ func TestUpgradeMaintenanceChecksPersistedOperations(t *testing.T) {
 		ValidateHost: func(context.Context) error { return nil },
 	}, nil, "linux", "arm64")
 	service.SetInstaller(installer)
-	if err := initAPIsWithClient(e, newTailscaleClient(), graphQLServices{upgrades: service, installer: installer}); err != nil {
+	if err := initAPIsWithClient(e, newTailscaleClient(), graphQLServices{upgrades: service}); err != nil {
 		t.Fatal(err)
 	}
-	e.Use(maintenanceMiddleware(installer))
+	e.Use(maintenanceMiddleware(service))
 	token := testAuthorization(t, admin.PID)
 	request := func(document string, cached bool) *httptest.ResponseRecorder {
 		t.Helper()

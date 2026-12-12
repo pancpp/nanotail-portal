@@ -46,7 +46,7 @@ func Init(ctx context.Context) error {
 	return nil
 }
 
-func Start(ctx context.Context, installers ...*upgrade.Installer) (*Runtime, error) {
+func Start(ctx context.Context) (*Runtime, error) {
 	if len(auth.GetJwtSignKey()) == 0 {
 		return nil, fmt.Errorf("JWT signing key must be initialized before starting HTTP services")
 	}
@@ -59,21 +59,13 @@ func Start(ctx context.Context, installers ...*upgrade.Installer) (*Runtime, err
 		return nil, err
 	}
 
-	upgrades, err := newUpgradeService(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var installer *upgrade.Installer
-	if len(installers) > 0 {
-		installer = installers[0]
-	}
-	upgrades.SetInstaller(installer)
+	upgrades := upgrade.Default()
 	client := newTailscaleClient()
-	if err := initAPIsWithClient(e, client, graphQLServices{upgrades: upgrades, installer: installer}); err != nil {
+	if err := initAPIsWithClient(e, client, graphQLServices{upgrades: upgrades}); err != nil {
 		return nil, err
 	}
 	// Stop admitting new work before shutdown drains already-running handlers.
-	e.Use(maintenanceMiddleware(installer))
+	e.Use(maintenanceMiddleware(upgrades))
 
 	listener, err := net.Listen("tcp", conf.GetString("http_listen_addr"))
 	if err != nil {
@@ -123,7 +115,7 @@ func Start(ctx context.Context, installers ...*upgrade.Installer) (*Runtime, err
 	return runtime, nil
 }
 
-func maintenanceMiddleware(installer *upgrade.Installer) echo.MiddlewareFunc {
+func maintenanceMiddleware(upgrades *upgrade.Service) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			// GraphQL admits only upgradeStatus selections during maintenance,
@@ -131,7 +123,7 @@ func maintenanceMiddleware(installer *upgrade.Installer) echo.MiddlewareFunc {
 			if c.Request().Method == http.MethodPost && c.Request().URL.Path == "/api/v1/query" {
 				return next(c)
 			}
-			if installer != nil && installer.Pending() {
+			if upgrades.Busy() {
 				c.Response().Header().Set("Retry-After", "5")
 				return echo.NewHTTPError(http.StatusServiceUnavailable, "Upgrade installation is in progress")
 			}

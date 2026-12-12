@@ -17,8 +17,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/pancpp/nanotail-portal/maintenance"
 )
 
 const portalUnit = "nanotail-portal.service"
@@ -45,7 +43,7 @@ type Installation struct {
 // Overrides are Go test seams, never request or YAML-controlled commands.
 type InstallerOptions struct {
 	RootDir, StateDir, ServicePath, NginxPath, Executable string
-	Gate                                                  *maintenance.Gate
+	Gate                                                  *Gate
 	Run                                                   func(context.Context, string, ...string) ([]byte, error)
 	ValidateHost                                          func(context.Context) error
 	BootID                                                string
@@ -81,7 +79,7 @@ func NewInstaller(options InstallerOptions, keys []ed25519.PublicKey, targetOS, 
 		options.Executable, _ = os.Executable()
 	}
 	if options.Gate == nil {
-		options.Gate = &maintenance.Gate{}
+		options.Gate = &Gate{}
 	}
 	if options.Run == nil {
 		options.Run = runUpgradeCommand
