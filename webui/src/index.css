@@ -337,6 +337,7 @@ input:focus-visible {
 }
 
 .login-panel {
+  position: relative;
   display: flex;
   min-height: 100vh;
   padding: 42px clamp(42px, 7vw, 110px) 28px;
@@ -792,7 +793,8 @@ input:focus-visible {
 .language-selector select { width: auto; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; font: inherit; font-size: 14px; cursor: pointer; }
 .topbar > .language-selector { margin-left: 16px; }
 .topbar__actions { margin-left: auto; }
-.login-panel > .language-selector { align-self: flex-end; margin-bottom: 24px; }
+/* Pinned to the page corner, mirroring the mobile brand at the top left. */
+.login-panel > .language-selector { position: absolute; top: 28px; right: 30px; z-index: 1; }
 :lang(zh-CN) { line-break: auto; }
 
 .topbar__actions {
