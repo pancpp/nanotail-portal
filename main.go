@@ -28,6 +28,7 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer cancel()
 
+	// Upgrading recovery
 	if conf.UpgradeRecovery() {
 		return upgrade.RunRecovery(ctx)
 	}
@@ -48,6 +49,7 @@ func run() error {
 
 	log.Println("Hello, nanotail portal!")
 
+	// upgrader
 	if err := upgrade.Init(ctx); err != nil {
 		return err
 	}
@@ -55,6 +57,7 @@ func run() error {
 		return nil
 	}
 
+	// Init database
 	if err := database.Init(ctx); err != nil {
 		return err
 	}
@@ -62,30 +65,29 @@ func run() error {
 	if err := migrations.Init(ctx); err != nil {
 		return err
 	}
+
+	// Init app
 	if err := app.Init(ctx); err != nil {
-		return err
-	}
-	runtime, err := app.Start(ctx)
-	if err != nil {
 		return err
 	}
 	readyErr := upgrade.MarkReady(ctx)
 	if readyErr != nil {
 		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		_ = runtime.Shutdown(shutdownCtx)
+		_ = app.Shutdown(shutdownCtx)
 		stop()
 		return readyErr
 	}
+	var err error
 	installRequested := false
 	select {
 	case <-ctx.Done():
-	case err = <-runtime.Errors():
+	case err = <-app.Errors():
 	case <-upgrade.Requested():
 		installRequested = true
 		log.Print("[upgrade] draining portal requests and workers before activation")
 	}
 	shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-	shutdownErr := runtime.Shutdown(shutdownCtx)
+	shutdownErr := app.Shutdown(shutdownCtx)
 	stop()
 	if shutdownErr != nil {
 		// Keep a prepared journal armed: the independent monitor can restart

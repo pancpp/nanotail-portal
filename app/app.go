@@ -36,17 +36,33 @@ type Runtime struct {
 	routingDone   chan struct{}
 }
 
-// Init initializes application services in order. Call it once after database
-// migrations, before starting HTTP services. ctx bounds background monitors.
+// gRuntime is the running portal that Init starts and Shutdown stops.
+var gRuntime *Runtime
+
+// Init loads the JWT signing key, starts the RECOVERY-button monitor, the HTTP
+// server and the background workers. Call it once after database migrations.
+// ctx bounds the workers; stop everything with Shutdown.
 func Init(ctx context.Context) error {
 	if err := auth.Init(); err != nil {
 		return err
 	}
 	factoryreset.Init(ctx)
+	runtime, err := start(ctx)
+	if err != nil {
+		return err
+	}
+	gRuntime = runtime
 	return nil
 }
 
-func Start(ctx context.Context) (*Runtime, error) {
+// Errors receives an error if the HTTP server stops unexpectedly.
+func Errors() <-chan error { return gRuntime.Errors() }
+
+// Shutdown stops accepting requests, drains active ones, and waits for the
+// background workers to return.
+func Shutdown(ctx context.Context) error { return gRuntime.Shutdown(ctx) }
+
+func start(ctx context.Context) (*Runtime, error) {
 	if len(auth.GetJwtSignKey()) == 0 {
 		return nil, fmt.Errorf("JWT signing key must be initialized before starting HTTP services")
 	}
