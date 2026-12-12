@@ -241,10 +241,22 @@ func TestInstallerRecoveryUnitUsesFixedMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantExec := "ExecStart=" + strconv.Quote(filepath.Join(tx.PreviousRelease, APPLICATION)) + " --upgrade-recover\n"
-	wantCondition := "ConditionPathExists=" + strconv.Quote(filepath.Join(tx.StateDir, "pending.json")) + "\n"
-	if !strings.Contains(string(contents), wantExec) || !strings.Contains(string(contents), wantCondition) || strings.Contains(string(contents), "--upgrade-recover=") {
+	// systemd rejects a quoted Condition path as relative and ignores it.
+	wantExec := "ExecStart=" + filepath.Join(tx.PreviousRelease, APPLICATION) + " --upgrade-recover\n"
+	wantCondition := "ConditionPathExists=" + filepath.Join(tx.StateDir, "pending.json") + "\n"
+	if !strings.Contains(string(contents), wantExec) || !strings.Contains(string(contents), wantCondition) || strings.Contains(string(contents), "--upgrade-recover=") || strings.ContainsAny(string(contents), "\"'%\\") {
 		t.Fatalf("unexpected recovery unit:\n%s", contents)
+	}
+}
+
+func TestUnitFilePathRejectsValuesNeedingQuotes(t *testing.T) {
+	if path, err := unitFilePath("/srv/nanotail-portal/releases/v1.2.3-rc.1+g1a2b3c-0123456789ab-ABCDEFGH/nanotail-portal"); err != nil || path == "" {
+		t.Fatalf("release path rejected: %q, %v", path, err)
+	}
+	for _, path := range []string{"", "relative/pending.json", "/srv/with space/pending.json", "/srv/%h/pending.json", "/srv/quote\"/pending.json", "/srv/back\\slash", "/srv/../etc/pending.json", "/srv/trailing/", "/srv/new\nline"} {
+		if _, err := unitFilePath(path); err == nil {
+			t.Errorf("unsafe unit path accepted: %q", path)
+		}
 	}
 }
 
@@ -400,8 +412,9 @@ func TestInstallerRejectsChangedSelectionAndUntrustedPackages(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(f.state, "pending.json")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("rejected release left a pending transaction: %v", err)
 			}
+			// Pruning also removed the unreferenced fixture source directory.
 			entries, err := os.ReadDir(filepath.Join(f.root, "releases"))
-			if err != nil || len(entries) != 2 {
+			if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(f.previous) {
 				t.Fatalf("rejected release left extracted files: %v, %v", entries, err)
 			}
 			assertInstallerLink(t, filepath.Join(f.root, "current"), f.previous)
@@ -684,5 +697,35 @@ func TestInstallerStartupReleasesGateWhenAlreadyConfirmed(t *testing.T) {
 	}
 	if portal.Pending() {
 		t.Fatal("completed startup remained in maintenance")
+	}
+}
+
+func TestInstallerPrunesUnreferencedReleasesBeforeExtracting(t *testing.T) {
+	f := newInstallerFixture(t, false)
+	releases := filepath.Join(f.root, "releases")
+	older := filepath.Join(releases, "0.9.0")
+	rolledBack := filepath.Join(releases, "1.5.0-0123456789ab-ABCDEFGH")
+	interrupted := filepath.Join(releases, ".extract-ABCDEFGH")
+	for _, directory := range []string{older, rolledBack, interrupted} {
+		writeIntegrationFixture(t, filepath.Join(directory, APPLICATION), []byte("unused release"))
+	}
+	if err := os.Symlink(filepath.Join("releases", "0.9.0"), filepath.Join(f.root, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(releases, "operator-note.txt")
+	writeIntegrationFixture(t, note, []byte("unexpected files are left alone"))
+	if err := os.Symlink(f.previous, filepath.Join(releases, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	tx := f.prepare(t)
+	for _, kept := range []string{f.previous, older, tx.NextRelease, note, filepath.Join(releases, "alias")} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Errorf("referenced or unexpected entry removed: %s: %v", kept, err)
+		}
+	}
+	for _, removed := range []string{rolledBack, interrupted, f.next} {
+		if _, err := os.Lstat(removed); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unused release kept: %s: %v", removed, err)
+		}
 	}
 }

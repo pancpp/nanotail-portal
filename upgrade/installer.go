@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,6 +266,10 @@ func (i *Installer) Prepare(ctx context.Context, archive *os.File, version, dige
 	if _, err := os.Lstat(filepath.Join(i.options.StateDir, "pending.json")); !errors.Is(err, os.ErrNotExist) {
 		return nil, ErrInstallPending
 	}
+	// Free space before extracting. Failing to prune never blocks an upgrade.
+	if err := pruneReleases(i.options.RootDir, previous); err != nil {
+		log.Printf("(upgrade) remove unused releases: %v", err)
+	}
 	installation := Installation{ID: rand.Text(), Version: version, Phase: "preparing", StartedAt: time.Now().UTC()}
 	i.mu.Lock()
 	i.preparing = &installation
@@ -332,6 +337,49 @@ func (i *Installer) Prepare(ctx context.Context, archive *os.File, version, dige
 	i.mu.Unlock()
 	result := tx.Installation
 	return &result, nil
+}
+
+// pruneReleases removes release directories that neither current nor previous
+// references, such as releases replaced by earlier upgrades, releases that were
+// rolled back, and interrupted extractions. Call it only while holding the
+// installation state lock with no transaction pending, so no release that a
+// journal names can be removed. Unexpected files and symlinks are left alone.
+func pruneReleases(root, current string) error {
+	keep := map[string]bool{current: true}
+	previous, err := filepath.EvalSymlinks(filepath.Join(root, "previous"))
+	if err == nil && releaseWithinRoot(root, previous) {
+		keep[previous] = true
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	releases := filepath.Join(root, "releases")
+	parent, err := os.OpenRoot(releases)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	entries, err := os.ReadDir(releases)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if keep[filepath.Join(releases, entry.Name())] {
+			continue
+		}
+		info, err := parent.Lstat(entry.Name())
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !info.IsDir() || !ok || stat.Uid != uint32(os.Geteuid()) {
+			continue
+		}
+		if err := parent.RemoveAll(entry.Name()); err != nil {
+			return err
+		}
+		log.Printf("(upgrade) removed unused release %s", entry.Name())
+	}
+	return nil
 }
 
 func validateExecutable(path string) error {

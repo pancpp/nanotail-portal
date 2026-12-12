@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -184,6 +185,7 @@ func (i *Installer) recoverStep(ctx context.Context, now time.Time) (bool, error
 		}
 		tx.Phase = "aborted"
 		tx.Error = "Installation was interrupted before activation. The installed release was not changed."
+		log.Printf("(upgrade recovery) installation %s of %s was interrupted before activation; restarted %s", tx.ID, tx.Version, filepath.Base(tx.PreviousRelease))
 		return true, finishInstallation(tx)
 	case "awaiting-ready":
 		if tx.BootID == i.options.BootID && now.Before(tx.Deadline) {
@@ -204,6 +206,7 @@ func (i *Installer) recoverStep(ctx context.Context, now time.Time) (bool, error
 				if now.Sub(tx.ReadySince) >= 10*time.Second {
 					tx.Phase = "complete"
 					tx.Error = ""
+					log.Printf("(upgrade recovery) installation %s complete: %s stayed ready for 10 seconds", tx.ID, filepath.Base(tx.NextRelease))
 					return true, finishInstallation(tx)
 				}
 			} else if tx.ReadyPID != 0 || !tx.ReadySince.IsZero() {
@@ -222,6 +225,7 @@ func (i *Installer) recoverStep(ctx context.Context, now time.Time) (bool, error
 }
 
 func (i *Installer) rollback(ctx context.Context, tx *installTransaction) (bool, error) {
+	log.Printf("(upgrade recovery) installation %s did not become ready (phase %s); restoring %s", tx.ID, tx.Phase, filepath.Base(tx.PreviousRelease))
 	tx.Phase = "rolling-back"
 	tx.Error = "The new release did not become ready. Restoring the previous release."
 	if err := writeInstallJSON(tx.StateDir, "pending.json", tx); err != nil {
@@ -231,6 +235,7 @@ func (i *Installer) rollback(ctx context.Context, tx *installTransaction) (bool,
 		tx.Phase = "rollback-failed"
 		tx.Error = "Automatic recovery could not finish. Check the upgrade recovery service logs."
 		_ = writeInstallJSON(tx.StateDir, "pending.json", tx)
+		log.Printf("(upgrade recovery) restoring %s failed: %v", filepath.Base(tx.PreviousRelease), err)
 		return false, err
 	}
 	if _, err := i.options.Run(ctx, "systemctl", "stop", portalUnit); err != nil {
@@ -258,5 +263,6 @@ func (i *Installer) rollback(ctx context.Context, tx *installTransaction) (bool,
 	if err := finishInstallation(tx); err != nil {
 		return fail(err)
 	}
+	log.Printf("(upgrade recovery) restored %s; %s was not kept as current", filepath.Base(tx.PreviousRelease), filepath.Base(tx.NextRelease))
 	return true, nil
 }

@@ -189,6 +189,9 @@ is due. The server preserves those fields' previous values and expiration times;
 it does not clear them immediately. The worker never republishes an old address
 to refresh its lifetime. Failed reports leave the last successful report time
 and comparison state unchanged, so a pending change is retried at the next poll.
+Further consecutive failures back off: the next attempt waits 20 seconds, and
+each later wait doubles up to the 10-minute refresh interval. A successful
+report resets the backoff.
 
 Reporting defaults to enabled, using `eth0` and the API prefix
 `https://tailscale.fairkid.ca/api/device/v1`. Configure `access_enable`,
@@ -543,6 +546,8 @@ A staged package includes its version, archive SHA-256, byte size, verification
 time, and signed release notes. `installation` is null when no operation is known;
 otherwise it contains `id`, `version`, `phase`, and `startedAt`, with `error` and
 `completedAt` when applicable. It reports the pending operation or the last result.
+Accepting an installation removes its package from staging, so neither the
+running release nor a release that was rolled back is offered again.
 
 Installation requires both the staged version and its exact lowercase SHA-256
 from status. The backend pins and re-verifies that archive, extracts the release,
@@ -622,7 +627,10 @@ After flushing installation acceptance, the main process drains active HTTP
 requests and background workers and closes the database. It then applies changed
 service or nginx integration files, atomically updates the `previous` and `current` symlinks,
 and exits. Systemd's `Restart=always` starts the selected release. A shutdown or
-database-close failure prevents activation.
+database-close failure prevents activation. Before extracting a new release,
+preparation removes release directories that neither `current` nor `previous`
+references, such as older releases, rolled-back releases, and interrupted
+extractions. Unexpected files and symlinks under `releases/` are left alone.
 
 Optional integration templates target
 `/etc/systemd/system/nanotail-portal.service` and
@@ -796,7 +804,7 @@ The first upgrade from the old built-in signing key also requires signing in
 again; account passwords are unchanged.
 
 ```sh
-curl -X POST http://localhost:8080/api/login \
+curl -X POST http://127.0.0.1:7080/api/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"admin"}'
 ```

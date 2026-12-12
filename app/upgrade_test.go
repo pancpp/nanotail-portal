@@ -452,6 +452,14 @@ func TestUpgradeInstallAcknowledgesBeforeSchedulingEvenIfClientDisconnects(t *te
 			if current, err := filepath.EvalSymlinks(filepath.Join(root, "current")); err != nil || current != previous {
 				t.Fatal("HTTP handler activated the release")
 			}
+			// An accepted package must not be offered again, whether the release
+			// then starts or is rolled back.
+			if _, err := os.Lstat(filepath.Join(root, "staging", upgrade.STAGED_PACKAGE_NAME)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("accepted package is still staged: %v", err)
+			}
+			if staged := service.Status().StagedPackage; staged != nil {
+				t.Fatalf("accepted package is still reported as staged: %+v", staged)
+			}
 			response := appRequest(e, http.MethodPost, "/api/v1/query", body, testAuthorization(t, admin.PID))
 			requireUpgradeError(t, response, "MAINTENANCE", "in progress")
 			select {

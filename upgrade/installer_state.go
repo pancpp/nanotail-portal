@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -259,11 +259,30 @@ func finishInstallation(tx *installTransaction) error {
 	return syncInstallDir(tx.StateDir)
 }
 
+// systemd does not unquote Condition paths, and specifiers or escapes change
+// other settings. Write only absolute paths that need no quoting anywhere.
+var unitPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._+/-]+$`)
+
+func unitFilePath(path string) (string, error) {
+	if !unitPathPattern.MatchString(path) || filepath.Clean(path) != path {
+		return "", fmt.Errorf("path cannot be written to a systemd unit: %q", path)
+	}
+	return path, nil
+}
+
 func (i *Installer) installRecoveryUnit(ctx context.Context, tx *installTransaction) error {
 	// The unit is dormant without pending.json. Its executable is pinned to the
 	// old release and runs without initializing the database or normal services.
 	unitPath := filepath.Join(filepath.Dir(tx.ServicePath), recoveryUnit)
-	contents := []byte("[Unit]\nDescription=Nanotail portal upgrade recovery\nConditionPathExists=" + strconv.Quote(filepath.Join(tx.StateDir, "pending.json")) + "\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=" + strconv.Quote(filepath.Join(tx.PreviousRelease, "nanotail-portal")) + " --upgrade-recover\nRestart=on-failure\nRestartSec=2\nTimeoutStopSec=35\n\n[Install]\nWantedBy=multi-user.target\n")
+	journal, err := unitFilePath(filepath.Join(tx.StateDir, "pending.json"))
+	if err != nil {
+		return err
+	}
+	executable, err := unitFilePath(filepath.Join(tx.PreviousRelease, "nanotail-portal"))
+	if err != nil {
+		return err
+	}
+	contents := []byte("[Unit]\nDescription=Nanotail portal upgrade recovery\nConditionPathExists=" + journal + "\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=" + executable + " --upgrade-recover\nRestart=on-failure\nRestartSec=2\nTimeoutStopSec=35\n\n[Install]\nWantedBy=multi-user.target\n")
 	old, _, err := readInstalledIntegration(unitPath)
 	if err != nil {
 		return err

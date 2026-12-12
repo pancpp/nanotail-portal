@@ -23,6 +23,9 @@ type ReportService struct {
 	reporter       *IPReporter
 	interfaceName  string
 	lastReportTime time.Time
+	// Consecutive failed reports and the earliest time to try again.
+	failures int
+	retryAt  time.Time
 
 	hostname string
 	ipv4     string
@@ -142,10 +145,18 @@ func (r *ReportService) reportNetwork(ctx context.Context, hostname, ipv4, ipv6 
 		(hostname != "" && hostname != r.hostname) ||
 		(ipv4 != "" && ipv4 != r.ipv4) ||
 		(ipv6 != "" && ipv6 != r.ipv6) {
+		// A rejecting or unreachable server must not receive a login every
+		// check. Pending observations stay uncommitted until a report succeeds.
+		if r.failures > 0 && time.Now().Before(r.retryAt) {
+			return nil
+		}
 		if err := r.reporter.Report(ctx, hostname, ipv4, ipv6); err != nil {
+			r.failures++
+			r.retryAt = time.Now().Add(retryDelay(r.failures))
 			log.Println("(access) report IPs and hostname err:", err)
 			return err
 		}
+		r.failures = 0
 		r.lastReportTime = time.Now()
 	}
 
@@ -154,4 +165,20 @@ func (r *ReportService) reportNetwork(ctx context.Context, hostname, ipv4, ipv6 
 	r.hostname, r.ipv4, r.ipv6 = hostname, ipv4, ipv6
 
 	return nil
+}
+
+// retryDelay retries one failure on the next check, then doubles the wait
+// after each further failure, up to the regular refresh interval.
+func retryDelay(failures int) time.Duration {
+	if failures <= 1 {
+		return 0
+	}
+	delay := CHECK_INTERVAL
+	for range failures - 1 {
+		delay *= 2
+		if delay >= REPORT_INTERVAL {
+			return REPORT_INTERVAL
+		}
+	}
+	return delay
 }

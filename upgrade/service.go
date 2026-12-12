@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -286,7 +287,20 @@ func (s *Service) PrepareInstall(ctx context.Context, version, digest string) (*
 	if info.Size() > MAX_PACKAGE_BYTES {
 		return nil, ErrTooLarge
 	}
-	return installer.Prepare(ctx, archive, version, digest)
+	installation, err := installer.Prepare(ctx, archive, version, digest)
+	if err != nil {
+		return nil, err
+	}
+	// The accepted package is extracted into its release directory. Keeping it
+	// staged would offer the running release, or after a rollback the release
+	// that just failed, for installation again.
+	s.mu.Lock()
+	s.status.StagedPackage = nil
+	s.mu.Unlock()
+	if err := root.Remove(STAGED_PACKAGE_NAME); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("(upgrade) remove installed package from staging: %v", err)
+	}
+	return installation, nil
 }
 
 // ScheduleInstall is called only after PrepareInstall has durably accepted the

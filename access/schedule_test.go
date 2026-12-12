@@ -162,3 +162,44 @@ func TestReportServiceReportsChangedObservation(t *testing.T) {
 		})
 	}
 }
+
+func TestReportServiceBacksOffPersistentFailures(t *testing.T) {
+	for _, failure := range []string{"login", "update"} {
+		t.Run(failure, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newServiceScheduleFixture(t)
+				f.setFailure(failure)
+				runServiceFixture(t, f)
+				// Attempts at 0, 10, 30, 70, 150, 310 and 630 seconds, then every
+				// REPORT_INTERVAL: 1230, 1830, 2430 and 3030 seconds within an hour.
+				time.Sleep(time.Hour - 5*time.Second)
+				synctest.Wait()
+				if logins, _ := f.snapshot(); logins != 11 {
+					t.Fatalf("persistent failure = %d logins in an hour, want 11", logins)
+				}
+				f.setFailure("")
+				time.Sleep(REPORT_INTERVAL)
+				synctest.Wait()
+				logins, updates := f.snapshot()
+				if logins != 12 {
+					t.Fatalf("recovery = %d logins, want one more attempt within REPORT_INTERVAL", logins)
+				}
+				if failure == "login" && len(updates) != 1 || failure == "update" && len(updates) != 12 {
+					t.Fatalf("recovery = %d updates", len(updates))
+				}
+			})
+		})
+	}
+}
+
+func TestRetryDelay(t *testing.T) {
+	want := []time.Duration{0, 0, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 320 * time.Second, REPORT_INTERVAL, REPORT_INTERVAL}
+	for failures, delay := range want {
+		if got := retryDelay(failures); got != delay {
+			t.Errorf("retryDelay(%d) = %v, want %v", failures, got, delay)
+		}
+	}
+	if got := retryDelay(1000); got != REPORT_INTERVAL {
+		t.Errorf("retryDelay(1000) = %v, want %v", got, REPORT_INTERVAL)
+	}
+}
