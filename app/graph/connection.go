@@ -11,10 +11,7 @@ import (
 var ErrConnectionAdmin = errors.New("Only portal administrators can change the tailnet connection")
 
 func (r *queryResolver) tailscaleConnection(ctx context.Context) (*model.TailscaleConnection, error) {
-	if r.Connection == nil {
-		return nil, tailscale.ErrConnectionUnavailable
-	}
-	value, err := r.Connection.Connection(ctx)
+	value, err := tailscale.GetConnection(ctx)
 	if err != nil {
 		return nil, tailscale.ErrConnectionUnavailable
 	}
@@ -25,10 +22,7 @@ func (r *mutationResolver) setTailscaleEnabled(ctx context.Context, enabled bool
 	if err := requireAdmin(ctx, ErrConnectionAdmin); err != nil {
 		return false, err
 	}
-	if r.Connection == nil {
-		return false, tailscale.ErrConnectionUnavailable
-	}
-	err := r.Connection.SetEnabled(ctx, enabled)
+	err := tailscale.SetEnabled(ctx, enabled)
 	return err == nil, err
 }
 
@@ -36,9 +30,6 @@ func (r *mutationResolver) logoutTailscale(ctx context.Context) (bool, error) {
 	if err := requireAdmin(ctx, ErrConnectionAdmin); err != nil {
 		return false, err
 	}
-	if r.Connection == nil {
-		return false, tailscale.ErrConnectionUnavailable
-	}
-	err := r.Connection.Logout(ctx)
+	err := tailscale.Logout(ctx)
 	return err == nil, err
 }

@@ -70,8 +70,8 @@ func validRenewalURL(value string) bool {
 // renewalStatus requires the mutation lock. COMPLETE requires key rotation;
 // SIGNED_IN confirms login without asserting rotation. Neither is inferred
 // merely from a successful command.
-func (c *Client) renewalStatus(status Status) (KeyRenewal, error) {
-	attempt := c.keyRenewal
+func renewalStatus(status Status) (KeyRenewal, error) {
+	attempt := gKeyRenewal
 	canRenew := canStartLogin(status)
 	if status.AuthURL != "" {
 		if !validRenewalURL(status.AuthURL) {
@@ -116,58 +116,58 @@ func (c *Client) renewalStatus(status Status) (KeyRenewal, error) {
 
 // KeyRenewal is read-only. It also recovers an existing login link after a lost
 // HTTP response or a portal restart; without a baseline it never claims renewal.
-func (c *Client) KeyRenewal(ctx context.Context) (KeyRenewal, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func GetKeyRenewal(ctx context.Context) (KeyRenewal, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
 	if ctx.Err() != nil {
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
-	if attempt := c.keyRenewal; attempt != nil && attempt.startedAt.IsZero() && !attempt.cancelled {
+	if attempt := gKeyRenewal; attempt != nil && attempt.startedAt.IsZero() && !attempt.cancelled {
 		return KeyRenewal{State: "READY", AttemptID: attempt.id}, nil
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
-		if attempt := c.keyRenewal; attempt != nil && attempt.cancelled {
+		if attempt := gKeyRenewal; attempt != nil && attempt.cancelled {
 			return KeyRenewal{State: "CANCELLED", AttemptID: attempt.id}, nil
 		}
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
-	return c.renewalStatus(status)
+	return renewalStatus(status)
 }
 
 // RenewNodeKey prepares first-time sign-in or renewal only. Closing it can cancel without
 // changing tailscaled, because StartLoginInteractive is deferred until Sign in.
-func (c *Client) RenewNodeKey(ctx context.Context) (KeyRenewal, error) {
-	return c.updateKeyRenewal(ctx, "prepare", "")
+func RenewNodeKey(ctx context.Context) (KeyRenewal, error) {
+	return updateKeyRenewal(ctx, "prepare", "")
 }
 
-func (c *Client) BeginNodeKeyRenewal(ctx context.Context, attemptID string) (KeyRenewal, error) {
-	return c.updateKeyRenewal(ctx, "begin", attemptID)
+func BeginNodeKeyRenewal(ctx context.Context, attemptID string) (KeyRenewal, error) {
+	return updateKeyRenewal(ctx, "begin", attemptID)
 }
 
-func (c *Client) CancelNodeKeyRenewal(ctx context.Context, attemptID string) (KeyRenewal, error) {
-	return c.updateKeyRenewal(ctx, "cancel", attemptID)
+func CancelNodeKeyRenewal(ctx context.Context, attemptID string) (KeyRenewal, error) {
+	return updateKeyRenewal(ctx, "cancel", attemptID)
 }
 
-func (c *Client) updateKeyRenewal(ctx context.Context, action, attemptID string) (KeyRenewal, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func updateKeyRenewal(ctx context.Context, action, attemptID string) (KeyRenewal, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
 	if ctx.Err() != nil {
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
-	attempt := c.keyRenewal
+	attempt := gKeyRenewal
 	if action != "prepare" {
 		if attemptID == "" || attempt == nil || attempt.id != attemptID {
 			return KeyRenewal{}, ErrKeyRenewalChanged
@@ -184,11 +184,11 @@ func (c *Client) updateKeyRenewal(ctx context.Context, action, attemptID string)
 			return KeyRenewal{}, ErrKeyRenewalChanged
 		}
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return KeyRenewal{}, ErrKeyRenewalUnavailable
 	}
-	value, err := c.renewalStatus(status)
+	value, err := renewalStatus(status)
 	if err != nil {
 		return KeyRenewal{}, err
 	}
@@ -206,7 +206,7 @@ func (c *Client) updateKeyRenewal(ctx context.Context, action, attemptID string)
 		if status.Self != nil {
 			attempt.previousKey = status.Self.PublicKey
 		}
-		c.keyRenewal = attempt
+		gKeyRenewal = attempt
 		return KeyRenewal{State: "READY", AttemptID: attempt.id}, nil
 	}
 	if value.State != "READY" && !(value.State == "STARTING" && value.CanRenew) {
@@ -233,12 +233,12 @@ func (c *Client) updateKeyRenewal(ctx context.Context, action, attemptID string)
 	// Cancel to claim it stopped a daemon login that may already be running.
 	attempt.startedAt = time.Now()
 	if status.AuthURL != "" {
-		return c.renewalStatus(status)
+		return renewalStatus(status)
 	}
 	// This is the StartLoginInteractive operation used by up --force-reauth.
 	// Unlike up, it returns immediately and never replaces saved preferences.
 	// No auth key, OAuth credential, logout, --reset, or shell interpolation.
-	if _, err := c.run(ctx, "debug", "localapi", "POST", "/localapi/v0/login-interactive"); err != nil {
+	if _, err := run(ctx, "debug", "localapi", "POST", "/localapi/v0/login-interactive"); err != nil {
 		return KeyRenewal{}, ErrKeyRenewalStart
 	}
 	return KeyRenewal{State: "STARTING", AttemptID: attempt.id}, nil

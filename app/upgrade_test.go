@@ -35,7 +35,7 @@ const upgradeInstallMutation = `mutation InstallUpgrade($version: String!, $sha2
 
 func initUpgradeTestAPI(t *testing.T, e *echo.Echo, services graphQLServices) {
 	t.Helper()
-	if err := initAPIsWithClient(e, newTailscaleClient(), services); err != nil {
+	if err := initAPIs(e, services); err != nil {
 		t.Fatal(err)
 	}
 }

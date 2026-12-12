@@ -28,7 +28,7 @@ var errAPITransport = errors.New("Tailscale API request failed")
 
 // apiClient calls the Tailscale API with OAuth client credentials for route
 // approval and peer-relay policy. It caches one access token per scope and is
-// used only while Client.mutations is held.
+// used only while gMutations is held.
 type apiClient struct {
 	load       func(context.Context) (OAuthCredentials, error)
 	http       *http.Client
@@ -50,14 +50,6 @@ func newAPIClient(load func(context.Context) (OAuthCredentials, error), client *
 	// A redirect must never carry an OAuth secret or bearer token elsewhere.
 	secured.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &apiClient{load: load, http: &secured}
-}
-
-// WithOAuth enables OAuth route approval and peer-relay policy updates, using
-// credentials from load. Configure it before sharing the client.
-func (c *Client) WithOAuth(load func(context.Context) (OAuthCredentials, error), client *http.Client) *Client {
-	c.api = newAPIClient(load, client)
-	c.approval = &routeApproval{}
-	return c
 }
 
 // forget drops cached tokens, for example after credentials change or a 401.

@@ -11,10 +11,7 @@ import (
 var ErrRoutingAdmin = errors.New("Only portal administrators can change routing settings")
 
 func (r *queryResolver) tailscaleRouting(ctx context.Context) (*model.TailscaleRouting, error) {
-	if r.Routing == nil {
-		return nil, tailscale.ErrRoutingUnavailable
-	}
-	routing, err := r.Routing.Routing(ctx)
+	routing, err := tailscale.GetRouting(ctx)
 	if err != nil {
 		return nil, tailscale.ErrRoutingUnavailable
 	}
@@ -46,9 +43,6 @@ func (r *mutationResolver) setRouting(ctx context.Context, input model.RoutingIn
 	if err := requireAdmin(ctx, ErrRoutingAdmin); err != nil {
 		return false, err
 	}
-	if r.Routing == nil {
-		return false, tailscale.ErrRoutingUnavailable
-	}
-	err := r.Routing.SetRouting(ctx, input.SubnetRoutes)
+	err := tailscale.SetRouting(ctx, input.SubnetRoutes)
 	return err == nil, err
 }

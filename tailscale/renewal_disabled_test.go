@@ -14,14 +14,14 @@ func TestDisabledExpiryPreventsRenewal(t *testing.T) {
 				f.status["BackendState"] = state
 				f.status["AuthURL"] = authURL
 				f.status["Self"] = map[string]any{"PublicKey": "nodekey:old", "KeyExpiry": expiry}
-				value, err := f.client.KeyRenewal(t.Context())
+				value, err := GetKeyRenewal(t.Context())
 				if err != nil || value.CanRenew || value.State != "IDLE" {
 					t.Fatalf("state=%s expiry=%v read=%+v err=%v", state, expiry, value, err)
 				}
-				if _, err := f.client.RenewNodeKey(t.Context()); !errors.Is(err, ErrKeyRenewalDisabled) {
+				if _, err := RenewNodeKey(t.Context()); !errors.Is(err, ErrKeyRenewalDisabled) {
 					t.Fatalf("state=%s expiry=%v err=%v", state, expiry, err)
 				}
-				if f.writes != 0 || f.client.keyRenewal != nil {
+				if f.writes != 0 || gKeyRenewal != nil {
 					t.Fatal("disabled renewal created an attempt or touched the daemon")
 				}
 			}
@@ -35,17 +35,17 @@ func TestDisabledExpiryBlocksPreparedRenewal(t *testing.T) {
 	f.status["Self"] = map[string]any{"PublicKey": "nodekey:old"} // omitted expiry also means disabled
 	for _, authURL := range []string{"", "https://login.tailscale.com/a/existing"} {
 		f.status["AuthURL"] = authURL
-		if _, err := f.client.BeginNodeKeyRenewal(t.Context(), id); !errors.Is(err, ErrKeyRenewalDisabled) {
+		if _, err := BeginNodeKeyRenewal(t.Context(), id); !errors.Is(err, ErrKeyRenewalDisabled) {
 			t.Fatal(err)
 		}
-		if _, err := f.client.RenewNodeKey(t.Context()); !errors.Is(err, ErrKeyRenewalDisabled) {
+		if _, err := RenewNodeKey(t.Context()); !errors.Is(err, ErrKeyRenewalDisabled) {
 			t.Fatal(err)
 		}
 	}
-	if f.writes != 0 || !f.client.keyRenewal.startedAt.IsZero() {
+	if f.writes != 0 || !gKeyRenewal.startedAt.IsZero() {
 		t.Fatal("disabled prepared request started authentication")
 	}
-	if value, err := f.client.CancelNodeKeyRenewal(t.Context(), id); err != nil || value.State != "CANCELLED" {
+	if value, err := CancelNodeKeyRenewal(t.Context(), id); err != nil || value.State != "CANCELLED" {
 		t.Fatalf("%+v %v", value, err)
 	}
 }
@@ -53,16 +53,16 @@ func TestDisabledExpiryBlocksPreparedRenewal(t *testing.T) {
 func TestDisabledExpiryPreventsStalledRenewalRetry(t *testing.T) {
 	f := newRenewalFixture(t)
 	id := prepareRenewal(t, f)
-	if _, err := f.client.BeginNodeKeyRenewal(t.Context(), id); err != nil {
+	if _, err := BeginNodeKeyRenewal(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	f.client.keyRenewal.startedAt = time.Now().Add(-time.Minute)
+	gKeyRenewal.startedAt = time.Now().Add(-time.Minute)
 	f.status["Self"] = map[string]any{"PublicKey": "nodekey:old", "KeyExpiry": nil}
-	value, err := f.client.KeyRenewal(t.Context())
+	value, err := GetKeyRenewal(t.Context())
 	if err != nil || value.CanRenew {
 		t.Fatalf("%+v %v", value, err)
 	}
-	if _, err := f.client.BeginNodeKeyRenewal(t.Context(), id); err != nil {
+	if _, err := BeginNodeKeyRenewal(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	if f.writes != 1 {

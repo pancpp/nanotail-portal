@@ -21,38 +21,26 @@ func (r *queryResolver) tailscaleKeyRenewal(ctx context.Context) (*model.Tailsca
 	if err := requireAdmin(ctx, ErrKeyRenewalAdmin); err != nil {
 		return nil, err
 	}
-	if r.KeyRenewer == nil {
-		return nil, tailscale.ErrKeyRenewalUnavailable
-	}
-	return keyRenewalModel(r.KeyRenewer.KeyRenewal(ctx))
+	return keyRenewalModel(tailscale.GetKeyRenewal(ctx))
 }
 
 func (r *mutationResolver) renewTailscaleNodeKey(ctx context.Context) (*model.TailscaleKeyRenewal, error) {
 	if err := requireAdmin(ctx, ErrKeyRenewalAdmin); err != nil {
 		return nil, err
 	}
-	if r.KeyRenewer == nil {
-		return nil, tailscale.ErrKeyRenewalUnavailable
-	}
-	return keyRenewalModel(r.KeyRenewer.RenewNodeKey(ctx))
+	return keyRenewalModel(tailscale.RenewNodeKey(ctx))
 }
 
 func (r *mutationResolver) beginTailscaleNodeKeyRenewal(ctx context.Context, attemptID string) (*model.TailscaleKeyRenewal, error) {
 	if err := requireAdmin(ctx, ErrKeyRenewalAdmin); err != nil {
 		return nil, err
 	}
-	if r.KeyRenewer == nil {
-		return nil, tailscale.ErrKeyRenewalUnavailable
-	}
-	return keyRenewalModel(r.KeyRenewer.BeginNodeKeyRenewal(ctx, attemptID))
+	return keyRenewalModel(tailscale.BeginNodeKeyRenewal(ctx, attemptID))
 }
 
 func (r *mutationResolver) cancelTailscaleNodeKeyRenewal(ctx context.Context, attemptID string) (*model.TailscaleKeyRenewal, error) {
 	if err := requireAdmin(ctx, ErrKeyRenewalAdmin); err != nil {
 		return nil, err
 	}
-	if r.KeyRenewer == nil {
-		return nil, tailscale.ErrKeyRenewalUnavailable
-	}
-	return keyRenewalModel(r.KeyRenewer.CancelNodeKeyRenewal(ctx, attemptID))
+	return keyRenewalModel(tailscale.CancelNodeKeyRenewal(ctx, attemptID))
 }

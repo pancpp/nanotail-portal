@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -18,13 +19,13 @@ func (f runnerFunc) Run(ctx context.Context, binary string, args ...string) ([]b
 }
 
 func TestStatus(t *testing.T) {
-	c := NewClient("/usr/bin/tailscale", "/run/tailscale.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
+	setup("/usr/bin/tailscale", "/run/tailscale.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
 		if binary != "/usr/bin/tailscale" || !reflect.DeepEqual(args, []string{"--socket=/run/tailscale.sock", "status", "--json"}) {
 			t.Fatalf("unexpected command: %s %v", binary, args)
 		}
 		return []byte(`{"Version":"1.96.0","BackendState":"Running","TailscaleIPs":["100.64.0.1"],"CurrentTailnet":{"Name":"example.test"},"Self":{"ID":"self","HostName":"nanopi","KeyExpiry":"2027-01-01T00:00:00Z"},"Peer":{"b":{"ID":"b","HostName":"phone","Online":true,"RxBytes":30,"TxBytes":40},"a":{"ID":"a","HostName":"desktop","Online":false,"RxBytes":10,"TxBytes":20},"nil":null}}`), nil
 	}))
-	s, err := c.Status(context.Background())
+	s, err := GetStatus(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +48,8 @@ func TestLoggedOutStatusAndInvalidOutput(t *testing.T) {
 		{`{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/test"}`, true},
 		{`null`, false}, {`{}`, false}, {`bad`, false},
 	} {
-		c := NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.data), nil }))
-		s, err := c.Status(context.Background())
+		setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.data), nil }))
+		s, err := GetStatus(context.Background())
 		if tc.valid && (err != nil || s.AuthURL == "" || s.Peers == nil || s.Self != nil) {
 			t.Fatalf("logged-out status: %+v %v", s, err)
 		}
@@ -66,10 +67,10 @@ func TestStatusExpandedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		return data, nil
 	}))
-	s, err := c.Status(t.Context())
+	s, err := GetStatus(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,13 +100,13 @@ func TestStatusExpandedFields(t *testing.T) {
 }
 
 func TestConfigDoesNotExposeKeys(t *testing.T) {
-	c := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	setup("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if !reflect.DeepEqual(args, []string{"debug", "prefs"}) {
 			t.Fatal(args)
 		}
 		return []byte(`{"WantRunning":true,"Hostname":"nanopi","CorpDNS":true,"RouteAll":false,"ExitNodeIP":"100.64.0.9","AdvertiseRoutes":["0.0.0.0/0","::/0","192.168.1.0/24"],"Persist":{"PrivateNodeKey":"do-not-export"}}`), nil
 	}))
-	cfg, err := c.Config(context.Background())
+	cfg, err := GetConfig(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,15 +142,27 @@ func TestConfigUpdateArgs(t *testing.T) {
 }
 
 func TestTimeoutAndUnavailable(t *testing.T) {
-	c := NewClient("tailscale", "", time.Millisecond, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	setup("tailscale", "", time.Millisecond, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
-	if _, err := c.Status(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := GetStatus(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	c = NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("secret diagnostic") }))
-	if _, err := c.Status(context.Background()); !errors.Is(err, ErrUnavailable) {
+	setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("secret diagnostic") }))
+	if _, err := GetStatus(context.Background()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("command failure = %v, want ErrUnavailable", err)
 	}
+}
+
+// setup configures the package for one test, with explicit CLI settings.
+func setup(binary, socket string, timeout time.Duration, runner Runner) {
+	Init(Options{Runner: runner})
+	gBinary, gSocket, gTimeout = binary, socket, timeout
+}
+
+// setupOAuth is setup with OAuth route approval and peer-relay policy enabled.
+func setupOAuth(binary, socket string, timeout time.Duration, runner Runner, load func(context.Context) (OAuthCredentials, error), client *http.Client) {
+	Init(Options{Runner: runner, LoadOAuth: load, HTTPClient: client})
+	gBinary, gSocket, gTimeout = binary, socket, timeout
 }

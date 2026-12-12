@@ -56,7 +56,7 @@ func (r *mutationResolver) setTailscaleCredential(ctx context.Context, credentia
 		strings.ContainsFunc(id+secret, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return false, ErrInvalidCredential
 	}
-	err := r.updateOAuthCredentials(ctx, func(ctx context.Context) error {
+	err := tailscale.UpdateOAuthCredentials(ctx, func(ctx context.Context) error {
 		return database.DB().RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 			// A portal manages one device-wide OAuth client. Never return its secret.
 			if secret == "" {
@@ -104,25 +104,15 @@ func (r *mutationResolver) clearTailscaleCredential(ctx context.Context) (bool, 
 	if err := requireTailscaleAdmin(ctx); err != nil {
 		return false, err
 	}
-	err := r.updateOAuthCredentials(ctx, func(ctx context.Context) error {
+	err := tailscale.UpdateOAuthCredentials(ctx, func(ctx context.Context) error {
 		_, err := database.DB().NewDelete().Model((*database.TailscaleClient)(nil)).Where("pid = ?", 1).Exec(ctx)
 		return err
 	})
 	return err == nil, err
 }
 
-func (r *mutationResolver) updateOAuthCredentials(ctx context.Context, update func(context.Context) error) error {
-	if r.CredentialWriter != nil {
-		return r.CredentialWriter.UpdateOAuthCredentials(ctx, update)
-	}
-	return update(ctx)
-}
-
 func (r *queryResolver) tailscaleStatus(ctx context.Context) (*model.TailscaleStatus, error) {
-	if r.Tailscale == nil {
-		return nil, ErrTailscaleStatus
-	}
-	status, err := r.Tailscale.Status(ctx)
+	status, err := tailscale.GetStatus(ctx)
 	if err != nil {
 		return nil, ErrTailscaleStatus
 	}

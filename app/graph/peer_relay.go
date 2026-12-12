@@ -14,9 +14,6 @@ func (r *mutationResolver) setPeerRelay(ctx context.Context, input model.PeerRel
 	if err := requireAdmin(ctx, ErrPeerRelayAdmin); err != nil {
 		return false, err
 	}
-	if r.PeerRelay == nil {
-		return false, tailscale.ErrPeerRelayUnavailable
-	}
-	err := r.PeerRelay.SetPeerRelay(ctx, input.Enabled, int(input.Port))
+	err := tailscale.SetPeerRelay(ctx, input.Enabled, int(input.Port))
 	return err == nil, err
 }

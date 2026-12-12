@@ -1,17 +1,25 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/pancpp/nanotail-portal/app/graph"
-	"github.com/pancpp/nanotail-portal/tailscale"
+	"github.com/pancpp/nanotail-portal/device"
 )
 
+type unavailableRoutingHost struct{}
+
+func (unavailableRoutingHost) RoutingStatus(context.Context) (device.RoutingStatus, error) {
+	return device.RoutingStatus{}, errors.New("private host details")
+}
+
 func TestRoutingReadSurvivesUnknownHostReadiness(t *testing.T) {
-	router := &routingMock{value: tailscale.Routing{BackendState: "Running", AdvertiseExitNode: true}}
+	useFakeTailscale(t)
 	for _, host := range []graph.RoutingHostReader{nil, unavailableRoutingHost{}} {
-		result := routingGraphQL(t, router, 1, `{tailscaleRouting{advertiseExitNode defaultSubnetRoutes ipv4Forwarding ipv6Forwarding lanWarning}}`, nil, host)
+		result := tailscaleGraphQL(t, 1, `{tailscaleRouting{advertiseExitNode defaultSubnetRoutes ipv4Forwarding ipv6Forwarding lanWarning}}`, nil, host)
 		if len(result["errors"]) != 0 {
 			t.Fatalf("%s", result)
 		}

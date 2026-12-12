@@ -4,156 +4,137 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/99designs/gqlgen/graphql/handler"
-	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/pancpp/nanotail-portal/app/graph"
 	"github.com/pancpp/nanotail-portal/auth"
-	"github.com/pancpp/nanotail-portal/database"
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
 
-type statusReaderFunc func(context.Context) (tailscale.Status, error)
+const renewalFields = `{ state authURL canRenew attemptID }`
 
-func (f statusReaderFunc) Status(ctx context.Context) (tailscale.Status, error) { return f(ctx) }
-
-type renewalMock struct {
-	err       error
-	calls     int
-	mutation  bool
-	attemptID string
+// renewalOperations returns the four renewal operations for attempt id.
+func renewalOperations(id string) map[string]string {
+	return map[string]string{
+		"tailscaleKeyRenewal":           `query { tailscaleKeyRenewal ` + renewalFields + ` }`,
+		"renewTailscaleNodeKey":         `mutation { renewTailscaleNodeKey ` + renewalFields + ` }`,
+		"beginTailscaleNodeKeyRenewal":  `mutation { beginTailscaleNodeKeyRenewal(attemptID:"` + id + `") ` + renewalFields + ` }`,
+		"cancelTailscaleNodeKeyRenewal": `mutation { cancelTailscaleNodeKeyRenewal(attemptID:"` + id + `") ` + renewalFields + ` }`,
+	}
 }
 
-func (m *renewalMock) KeyRenewal(context.Context) (tailscale.KeyRenewal, error) {
-	m.calls++
-	return tailscale.KeyRenewal{State: "AWAITING_LOGIN", AuthURL: "https://login.tailscale.com/a/test", AttemptID: "attempt-1"}, m.err
-}
-func (m *renewalMock) RenewNodeKey(ctx context.Context) (tailscale.KeyRenewal, error) {
-	m.mutation = true
-	m.calls++
-	return tailscale.KeyRenewal{State: "READY", AttemptID: "attempt-1"}, m.err
+// renewal runs one renewal operation and decodes its result, or returns the
+// single error message.
+func renewal(t *testing.T, pid int64, field, id string) (tailscale.KeyRenewal, string) {
+	t.Helper()
+	result := tailscaleGraphQL(t, pid, renewalOperations(id)[field], nil)
+	if len(result["errors"]) != 0 {
+		var errs []struct{ Message string }
+		if err := json.Unmarshal(result["errors"], &errs); err != nil || len(errs) != 1 || string(result["data"]) != "null" {
+			t.Fatalf("result=%s", result)
+		}
+		return tailscale.KeyRenewal{}, errs[0].Message
+	}
+	var data map[string]tailscale.KeyRenewal
+	if err := json.Unmarshal(result["data"], &data); err != nil {
+		t.Fatal(err)
+	}
+	return data[field], ""
 }
 
-func (m *renewalMock) BeginNodeKeyRenewal(_ context.Context, id string) (tailscale.KeyRenewal, error) {
-	m.calls++
-	m.mutation = true
-	m.attemptID = id
-	return tailscale.KeyRenewal{State: "STARTING", AttemptID: id}, m.err
-}
-func (m *renewalMock) CancelNodeKeyRenewal(_ context.Context, id string) (tailscale.KeyRenewal, error) {
-	m.calls++
-	m.mutation = true
-	m.attemptID = id
-	return tailscale.KeyRenewal{State: "CANCELLED", AttemptID: id}, m.err
+func TestNodeKeyRenewalRequiresAdministrator(t *testing.T) {
+	_, regular := setupTailscaleUsers(t)
+	fake := useFakeTailscale(t)
+	for field := range renewalOperations("attempt-1") {
+		for _, tc := range []struct {
+			pid  int64
+			want string
+		}{{regular.PID, graph.ErrKeyRenewalAdmin.Error()}, {0, auth.ErrUnauthorized.Error()}, {99999, auth.ErrUnauthorized.Error()}} {
+			if _, message := renewal(t, tc.pid, field, "attempt-1"); message != tc.want {
+				t.Fatalf("%s as %d: %q, want %q", field, tc.pid, message, tc.want)
+			}
+		}
+	}
+	if len(fake.commands) != 0 {
+		t.Fatalf("unauthorized renewal reached tailscale: %v", fake.commands)
+	}
 }
 
 func TestNodeKeyRenewalGraphQL(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
-	admin, regular := &database.User{Username: "admin", Role: "admin"}, &database.User{Username: "user", Role: "user"}
-	for _, user := range []*database.User{admin, regular} {
-		if _, err := db.NewInsert().Model(user).Exec(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	admin, _ := setupTailscaleUsers(t)
+	const link = "https://login.tailscale.com/a/test"
+	login := []string{"debug", "localapi", "POST", "/localapi/v0/login-interactive"}
+
+	fake := useFakeTailscale(t)
+	if value, message := renewal(t, admin.PID, "tailscaleKeyRenewal", ""); message != "" || value != (tailscale.KeyRenewal{State: "IDLE", CanRenew: true}) {
+		t.Fatalf("idle: %+v %q", value, message)
 	}
-	for _, operation := range []struct {
-		field, state     string
-		mutation, withID bool
+	prepared, message := renewal(t, admin.PID, "renewTailscaleNodeKey", "")
+	if message != "" || prepared.State != "READY" || prepared.AttemptID == "" || len(fake.writes) != 0 {
+		t.Fatalf("prepare: %+v %q writes=%v", prepared, message, fake.writes)
+	}
+	if _, message := renewal(t, admin.PID, "beginTailscaleNodeKeyRenewal", "stale"); message != tailscale.ErrKeyRenewalChanged.Error() {
+		t.Fatalf("stale attempt: %q", message)
+	}
+	if value, message := renewal(t, admin.PID, "beginTailscaleNodeKeyRenewal", prepared.AttemptID); message != "" || value.State != "STARTING" ||
+		!slices.EqualFunc(fake.writes, [][]string{login}, slices.Equal) {
+		t.Fatalf("begin: %+v %q writes=%v", value, message, fake.writes)
+	}
+	fake.status["AuthURL"] = link
+	if value, message := renewal(t, admin.PID, "tailscaleKeyRenewal", ""); message != "" || value.State != "AWAITING_LOGIN" || value.AuthURL != link {
+		t.Fatalf("awaiting login: %+v %q", value, message)
+	}
+	if _, message := renewal(t, admin.PID, "cancelTailscaleNodeKeyRenewal", prepared.AttemptID); message != tailscale.ErrKeyRenewalStarted.Error() {
+		t.Fatalf("cancel after start: %q", message)
+	}
+
+	fake = useFakeTailscale(t)
+	prepared, _ = renewal(t, admin.PID, "renewTailscaleNodeKey", "")
+	if value, message := renewal(t, admin.PID, "cancelTailscaleNodeKeyRenewal", prepared.AttemptID); message != "" || value.State != "CANCELLED" || len(fake.writes) != 0 {
+		t.Fatalf("cancel: %+v %q writes=%v", value, message, fake.writes)
+	}
+}
+
+func TestNodeKeyRenewalErrors(t *testing.T) {
+	admin, _ := setupTailscaleUsers(t)
+	for _, tc := range []struct {
+		name, field string
+		setup       func(*fakeTailscale)
+		want        error
 	}{
-		{"tailscaleKeyRenewal", "AWAITING_LOGIN", false, false}, {"renewTailscaleNodeKey", "READY", true, false},
-		{"beginTailscaleNodeKeyRenewal", "STARTING", true, true}, {"cancelTailscaleNodeKeyRenewal", "CANCELLED", true, true},
+		{"status unavailable", "tailscaleKeyRenewal", func(f *fakeTailscale) { f.fail["status"] = errors.New("private daemon output") }, tailscale.ErrKeyRenewalUnavailable},
+		{"unsafe sign-in URL", "tailscaleKeyRenewal", func(f *fakeTailscale) { f.status["AuthURL"] = "https://attacker.invalid/a/test" }, tailscale.ErrKeyRenewalURL},
+		{"key expiry disabled", "renewTailscaleNodeKey", func(f *fakeTailscale) {
+			f.status["Self"] = map[string]any{"ID": "nSelf", "PublicKey": "nodekey:current"}
+		}, tailscale.ErrKeyRenewalDisabled},
+		{"not ready for sign-in", "renewTailscaleNodeKey", func(f *fakeTailscale) { f.status = map[string]any{"BackendState": "NoState"} }, tailscale.ErrKeyRenewalUnconfigured},
 	} {
-		field, mutation, prefix := operation.field, operation.mutation, "query"
-		if mutation {
-			prefix = "mutation"
-		}
-		args := ""
-		if operation.withID {
-			args = `(attemptID: "attempt-1")`
-		}
-		for _, tc := range []struct {
-			name    string
-			pid     int64
-			missing bool
-			err     error
-			want    string
-			calls   int
-		}{
-			{name: "admin", pid: admin.PID, calls: 1},
-			{name: "regular", pid: regular.PID, want: graph.ErrKeyRenewalAdmin.Error()},
-			{name: "missing identity", want: auth.ErrUnauthorized.Error()},
-			{name: "deleted identity", pid: 99999, want: auth.ErrUnauthorized.Error()},
-			{name: "missing backend", pid: admin.PID, missing: true, want: tailscale.ErrKeyRenewalUnavailable.Error()},
-			{name: "unavailable", pid: admin.PID, err: tailscale.ErrKeyRenewalUnavailable, want: tailscale.ErrKeyRenewalUnavailable.Error(), calls: 1},
-			{name: "no key", pid: admin.PID, err: tailscale.ErrKeyRenewalUnconfigured, want: tailscale.ErrKeyRenewalUnconfigured.Error(), calls: 1},
-			{name: "expiry disabled", pid: admin.PID, err: tailscale.ErrKeyRenewalDisabled, want: tailscale.ErrKeyRenewalDisabled.Error(), calls: 1},
-			{name: "unknown outcome", pid: admin.PID, err: tailscale.ErrKeyRenewalStart, want: tailscale.ErrKeyRenewalStart.Error(), calls: 1},
-			{name: "unsafe URL", pid: admin.PID, err: tailscale.ErrKeyRenewalURL, want: tailscale.ErrKeyRenewalURL.Error(), calls: 1},
-			{name: "stale ID", pid: admin.PID, err: tailscale.ErrKeyRenewalChanged, want: tailscale.ErrKeyRenewalChanged.Error(), calls: 1},
-			{name: "already started", pid: admin.PID, err: tailscale.ErrKeyRenewalStarted, want: tailscale.ErrKeyRenewalStarted.Error(), calls: 1},
-			{name: "internal failure", pid: admin.PID, err: errors.New("private diagnostic"), want: "Internal Server Error", calls: 1},
-		} {
-			t.Run(field+"/"+tc.name, func(t *testing.T) {
-				mock := &renewalMock{err: tc.err}
-				var renewer graph.TailscaleKeyRenewer = mock
-				if tc.missing {
-					renewer = nil
-				}
-				server := handler.New(graph.NewExecutableSchema(graph.Config{Resolvers: &graph.Resolver{KeyRenewer: renewer}}))
-				server.AddTransport(transport.POST{})
-				server.SetErrorPresenter(presentGraphQLError)
-				body, _ := json.Marshal(map[string]string{"query": prefix + " { " + field + args + " { state authURL canRenew attemptID } }"})
-				ctx := t.Context()
-				if tc.pid != 0 {
-					ctx = context.WithValue(ctx, graph.QUERY_CONTEXT_KEY, &graph.ContextValue{UserPID: tc.pid})
-				}
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/query", strings.NewReader(string(body)))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				server.ServeHTTP(w, req)
-				var result struct {
-					Data   map[string]tailscale.KeyRenewal
-					Errors []struct{ Message string }
-				}
-				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-					t.Fatal(err)
-				}
-				if w.Code != http.StatusOK || mock.calls != tc.calls {
-					t.Fatalf("HTTP %d calls=%d: %s", w.Code, mock.calls, w.Body.String())
-				}
-				if tc.want != "" {
-					if len(result.Errors) != 1 || result.Errors[0].Message != tc.want || result.Data != nil || strings.Contains(w.Body.String(), "/a/test") {
-						t.Fatalf("result=%s", w.Body.String())
-					}
-				} else {
-					wantURL := ""
-					if !mutation {
-						wantURL = "https://login.tailscale.com/a/test"
-					}
-					if len(result.Errors) != 0 || result.Data[field].State != operation.state || result.Data[field].AuthURL != wantURL || result.Data[field].AttemptID != "attempt-1" || mock.mutation != mutation || (operation.withID && mock.attemptID != "attempt-1") {
-						t.Fatalf("result=%s", w.Body.String())
-					}
-				}
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			fake := useFakeTailscale(t)
+			tc.setup(fake)
+			result := tailscaleGraphQL(t, admin.PID, renewalOperations("")[tc.field], nil)
+			requireGraphQLResult(t, result, "", tc.want.Error())
+			if strings.Contains(string(result["errors"]), "attacker") || strings.Contains(string(result["errors"]), "private") {
+				t.Fatalf("leaked daemon detail: %s", result)
+			}
+		})
+	}
+	fake := useFakeTailscale(t)
+	fake.fail["login"] = errors.New("private daemon output")
+	prepared, _ := renewal(t, admin.PID, "renewTailscaleNodeKey", "")
+	if _, message := renewal(t, admin.PID, "beginTailscaleNodeKeyRenewal", prepared.AttemptID); message != tailscale.ErrKeyRenewalStart.Error() {
+		t.Fatalf("failed start: %q", message)
 	}
 }
 
 func TestGeneralStatusProtectsRenewalURL(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
-	admin, regular := &database.User{Username: "admin", Role: "admin"}, &database.User{Username: "user", Role: "user"}
-	for _, user := range []*database.User{admin, regular} {
-		if _, err := db.NewInsert().Model(user).Exec(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
+	admin, regular := setupTailscaleUsers(t)
 	const link = "https://login.tailscale.com/a/test"
-	r := &graph.Resolver{Tailscale: statusReaderFunc(func(context.Context) (tailscale.Status, error) {
-		return tailscale.Status{BackendState: "NeedsLogin", AuthURL: link}, nil
-	})}
+	fake := useFakeTailscale(t)
+	fake.status = map[string]any{"BackendState": "NeedsLogin", "AuthURL": link}
+	r := &graph.Resolver{}
 	for _, pid := range []int64{admin.PID, regular.PID, 99999, 0} {
 		ctx := context.WithValue(t.Context(), graph.QUERY_CONTEXT_KEY, &graph.ContextValue{UserPID: pid})
 		status, err := r.Query().TailscaleStatus(ctx)

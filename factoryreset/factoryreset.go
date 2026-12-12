@@ -50,5 +50,5 @@ func Init(ctx context.Context) {
 }
 
 func logoutTailscale(ctx context.Context) error {
-	return tailscale.NewClientFromConfig().Logout(ctx)
+	return tailscale.Logout(ctx)
 }

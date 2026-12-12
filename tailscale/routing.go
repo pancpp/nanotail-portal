@@ -27,18 +27,18 @@ type Routing struct {
 	PeerRelayPort         *uint16
 }
 
-func (c *Client) Routing(ctx context.Context) (Routing, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func GetRouting(ctx context.Context) (Routing, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return Routing{}, ErrRoutingUnavailable
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return Routing{}, ErrRoutingUnavailable
 	}
-	pending, err := c.subnetDefaultsPending(ctx)
+	pending, err := subnetDefaultsPending(ctx)
 	if err != nil {
 		return Routing{}, err
 	}
@@ -47,7 +47,7 @@ func (c *Client) Routing(ctx context.Context) (Routing, error) {
 		SubnetRoutes: nonNil(prefs.AdvertiseRoutes), UsingExitNode: prefs.ExitNodeID != "" || prefs.ExitNode != "",
 		SNATEnabled: prefs.SNATEnabled, Health: nonNil(status.Health),
 		SubnetDefaultsPending: pending && len(prefs.AdvertiseRoutes) == 0,
-		Approval:              c.routeApprovalStatus(ctx, status, prefs),
+		Approval:              routeApprovalStatus(ctx, status, prefs),
 		PeerRelayPort:         prefs.RelayServerPort,
 	}, nil
 }
@@ -81,23 +81,23 @@ func ValidateSubnetRoutes(routes []string) ([]string, error) {
 // SetRouting replaces subnet advertisements, always advertises an exit node, and clears
 // legacy exit-node use in the same command. It does not start Tailscale, change
 // DNS/SNAT/firewall preferences, or configure the host's IP forwarding.
-func (c *Client) SetRouting(ctx context.Context, routes []string) error {
+func SetRouting(ctx context.Context, routes []string) error {
 	routes, err := ValidateSubnetRoutes(routes)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ErrRoutingUnavailable
 	}
 	// Subnet withdrawal remains possible while stopped. The mandatory exit-node
 	// preference stays enabled; this does not start or reconnect Tailscale.
 	if len(routes) > 0 {
-		status, err := c.Status(ctx)
+		status, err := GetStatus(ctx)
 		if err != nil {
 			return ErrRoutingUnavailable
 		}
@@ -105,14 +105,14 @@ func (c *Client) SetRouting(ctx context.Context, routes []string) error {
 			return ErrRoutingStopped
 		}
 	}
-	if err := c.claimSubnetChoice(ctx); err != nil {
+	if err := claimSubnetChoice(ctx); err != nil {
 		return err
 	}
-	return c.applyRouting(ctx, routes)
+	return applyRouting(ctx, routes)
 }
 
 // applyRouting requires the mutation lock and already-validated subnet routes.
-func (c *Client) applyRouting(ctx context.Context, routes []string) error {
+func applyRouting(ctx context.Context, routes []string) error {
 	address, allowLAN, advertiseExitNode := "", false, true
 	args, err := (configUpdate{
 		ExitNode: &address, ExitNodeAllowLANAccess: &allowLAN,
@@ -121,10 +121,10 @@ func (c *Client) applyRouting(ctx context.Context, routes []string) error {
 	if err != nil {
 		return ErrSubnetRoutesInvalid
 	}
-	if _, err := c.run(ctx, args...); err != nil {
+	if _, err := run(ctx, args...); err != nil {
 		return ErrRoutingApply
 	}
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return ErrRoutingApply
 	}

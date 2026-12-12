@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"github.com/pancpp/nanotail-portal/app/graph/model"
+	"github.com/pancpp/nanotail-portal/tailscale"
 )
 
 func (r *tailscalePeerResolver) peerLatency(ctx context.Context, peer *model.TailscalePeer) (*float64, error) {
-	if r.PeerPinger == nil || !peer.Online {
+	if !peer.Online {
 		return nil, nil
 	}
 	// Targets come only from the daemon's peer list, never a caller-supplied host.
@@ -17,7 +18,7 @@ func (r *tailscalePeerResolver) peerLatency(ctx context.Context, peer *model.Tai
 		if ip, err := netip.ParseAddr(address); err != nil || ip.Zone() != "" {
 			continue
 		}
-		latency, err := r.PeerPinger.Ping(ctx, address)
+		latency, err := tailscale.Ping(ctx, address)
 		if err != nil {
 			// One unreachable peer must not hide the rest of the table.
 			return nil, nil

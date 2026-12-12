@@ -33,7 +33,7 @@ func TestSetPeerRelay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads, writes := 0, 0
-			client := NewClient("/usr/bin/tailscale", "/run/relay.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+			setupOAuth("/usr/bin/tailscale", "/run/relay.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				if binary != "/usr/bin/tailscale" || args[0] != "--socket=/run/relay.sock" {
 					t.Fatalf("unexpected command %s %v", binary, args)
 				}
@@ -56,8 +56,8 @@ func TestSetPeerRelay(t *testing.T) {
 					t.Fatalf("must change only relay preference: %v", args)
 				}
 				return nil, tc.setErr
-			})).WithOAuth(relayTestCredentials, (&relayPolicyFixture{policy: relayTestPolicy}).httpClient(t))
-			err := client.SetPeerRelay(t.Context(), tc.enabled, tc.port)
+			}), relayTestCredentials, (&relayPolicyFixture{policy: relayTestPolicy}).httpClient(t))
+			err := SetPeerRelay(t.Context(), tc.enabled, tc.port)
 			if !errors.Is(err, tc.wantErr) || (writes == 1) != tc.write || writes > 1 {
 				t.Fatalf("err=%v writes=%d", err, writes)
 			}
@@ -71,7 +71,7 @@ func TestSetPeerRelay(t *testing.T) {
 func TestPeerRelayReadPreferences(t *testing.T) {
 	for _, value := range []string{"null", "0", "40001", "65535"} {
 		t.Run(value, func(t *testing.T) {
-			client := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			setup("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 				if args[0] == "status" {
 					return []byte(`{"BackendState":"Running"}`), nil
 				}
@@ -80,7 +80,7 @@ func TestPeerRelayReadPreferences(t *testing.T) {
 				}
 				return []byte(`{"WantRunning":true,"RelayServerPort":` + value + `,"Persist":{"PrivateNodeKey":"secret"}}`), nil
 			}))
-			routing, err := client.Routing(t.Context())
+			routing, err := GetRouting(t.Context())
 			if err != nil || (routing.PeerRelayPort == nil) != (value == "null") {
 				t.Fatalf("%+v %v", routing, err)
 			}
@@ -96,26 +96,26 @@ func TestPeerRelayReadPreferences(t *testing.T) {
 
 func TestPeerRelayInvalidPortsAndCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+		setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 			t.Error("unexpected command")
 			return nil, nil
 		}))
 		for _, port := range []int{-1, 0, 65536} {
-			if err := client.SetPeerRelay(t.Context(), true, port); !errors.Is(err, ErrPeerRelayPort) {
+			if err := SetPeerRelay(t.Context(), true, port); !errors.Is(err, ErrPeerRelayPort) {
 				t.Fatalf("port %d: %v", port, err)
 			}
 		}
-		client.mutations <- struct{}{}
+		gMutations <- struct{}{}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
-		go func() { done <- client.SetPeerRelay(ctx, true, 40001) }()
+		go func() { done <- SetPeerRelay(ctx, true, 40001) }()
 		synctest.Wait()
 		cancel()
 		if err := <-done; !errors.Is(err, ErrPeerRelayUnavailable) {
 			t.Fatal(err)
 		}
-		<-client.mutations
-		if err := client.SetPeerRelay(ctx, true, 40001); !errors.Is(err, ErrPeerRelayUnavailable) {
+		<-gMutations
+		if err := SetPeerRelay(ctx, true, 40001); !errors.Is(err, ErrPeerRelayUnavailable) {
 			t.Fatal(err)
 		}
 	})

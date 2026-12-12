@@ -49,12 +49,13 @@ func newTestApp(t *testing.T) *echo.Echo {
 	if err := auth.Init(); err != nil {
 		t.Fatal(err)
 	}
+	useFakeTailscale(t)
 	// Exercise the same routing setup as Init without starting its background server.
 	e := echo.New()
 	if err := webui.Init(e); err != nil {
 		t.Fatal(err)
 	}
-	if err := initAPIs(e); err != nil {
+	if err := initAPIs(e, graphQLServices{}); err != nil {
 		t.Fatal(err)
 	}
 	return e

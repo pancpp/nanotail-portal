@@ -22,7 +22,7 @@ func TestUpgradeMaintenanceChecksPersistedOperations(t *testing.T) {
 		ValidateHost: func(context.Context) error { return nil },
 	}, nil, "linux", "arm64")
 	service.SetInstaller(installer)
-	if err := initAPIsWithClient(e, newTailscaleClient(), graphQLServices{upgrades: service}); err != nil {
+	if err := initAPIs(e, graphQLServices{upgrades: service}); err != nil {
 		t.Fatal(err)
 	}
 	e.Use(maintenanceMiddleware(service))

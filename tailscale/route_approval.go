@@ -23,7 +23,7 @@ var approvalDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 type RouteApproval struct{ State, Message string }
 
 // routeApproval holds the published approval snapshot shared with read-only
-// queries. WithOAuth creates it with the API client.
+// queries. Init creates it with the API client when OAuth is enabled.
 type routeApproval struct {
 	mu          sync.RWMutex
 	fingerprint [32]byte
@@ -55,12 +55,12 @@ func disabledApproval() RouteApproval {
 }
 
 // routeApprovalStatus is local/read-only. Browsing settings never sends cloud writes.
-func (c *Client) routeApprovalStatus(ctx context.Context, status Status, prefs Config) RouteApproval {
-	a := c.approval
+func routeApprovalStatus(ctx context.Context, status Status, prefs Config) RouteApproval {
+	a := gApproval
 	if a == nil {
 		return disabledApproval()
 	}
-	credential, err := c.api.load(ctx)
+	credential, err := gAPI.load(ctx)
 	if err != nil {
 		return RouteApproval{approvalError, "Unable to read saved OAuth credentials. Check the portal database."}
 	}
@@ -91,37 +91,37 @@ func (a *routeApproval) publish(fingerprint [32]byte, result RouteApproval, dela
 // ensureRouteApproval runs after default advertisements, independently of browsers.
 // Changed credentials, device identity, or routes bypass the retry delay. Unchanged
 // failures wait a minute; successful approvals are rechecked every five minutes.
-func (c *Client) ensureRouteApproval(ctx context.Context) error {
-	a := c.approval
+func ensureRouteApproval(ctx context.Context) error {
+	a := gApproval
 	if a == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	credential, err := c.api.load(ctx)
+	credential, err := gAPI.load(ctx)
 	if err != nil {
-		c.api.forget()
+		gAPI.forget()
 		return errors.New("Unable to read saved OAuth credentials for route approval")
 	}
 	if credential.ClientID == "" || credential.ClientSecret == "" {
-		c.api.forget()
+		gAPI.forget()
 		a.publish([32]byte{}, disabledApproval(), 0)
 		return nil
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
@@ -140,22 +140,22 @@ func (c *Client) ensureRouteApproval(ctx context.Context) error {
 	// The shared mutation lock serializes portal changes. Also re-read before the
 	// cloud write to detect daemon/credential changes made outside this process.
 	current := func() bool {
-		latestCredential, err := c.api.load(ctx)
+		latestCredential, err := gAPI.load(ctx)
 		if err != nil {
 			return false
 		}
-		latestStatus, err := c.Status(ctx)
+		latestStatus, err := GetStatus(ctx)
 		if err != nil {
 			return false
 		}
-		latestPrefs, err := c.Config(ctx)
+		latestPrefs, err := GetConfig(ctx)
 		if err != nil {
 			return false
 		}
 		_, _, latest, err := approvalTarget(latestCredential, latestStatus, latestPrefs)
 		return err == nil && latest == fingerprint
 	}
-	err = c.api.approveRoutes(ctx, credential, deviceID, routes, current)
+	err = gAPI.approveRoutes(ctx, credential, deviceID, routes, current)
 	result, delay := RouteApproval{approvalApproved, "Tailscale confirmed approval for this device's exit node and current subnet advertisements. Access rules and client settings still apply."}, 5*time.Minute
 	if err != nil {
 		result, delay = RouteApproval{approvalError, err.Error()}, time.Minute
@@ -170,12 +170,12 @@ func (c *Client) ensureRouteApproval(ctx context.Context) error {
 // UpdateOAuthCredentials serializes saving/removing credentials with cloud writes.
 // Once removal succeeds no operation can use its cached token. No cloud revocation
 // occurs, and successful route approvals are left intact.
-func (c *Client) UpdateOAuthCredentials(ctx context.Context, update func(context.Context) error) error {
+func UpdateOAuthCredentials(ctx context.Context, update func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -185,9 +185,9 @@ func (c *Client) UpdateOAuthCredentials(ctx context.Context, update func(context
 	if err := update(ctx); err != nil {
 		return err
 	}
-	if c.api != nil {
-		c.api.forget()
-		c.approval.publish([32]byte{}, RouteApproval{}, 0)
+	if gAPI != nil {
+		gAPI.forget()
+		gApproval.publish([32]byte{}, RouteApproval{}, 0)
 	}
 	return nil
 }

@@ -98,12 +98,12 @@ func (f *relayPolicyFixture) httpClient(t *testing.T) *http.Client {
 	})}
 }
 
-func (f *relayPolicyFixture) client(t *testing.T) *Client {
+func (f *relayPolicyFixture) setup(t *testing.T) {
 	t.Helper()
 	if f.status == "" {
 		f.status = relayTestStatus
 	}
-	return NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	setupOAuth("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		switch {
 		case reflect.DeepEqual(args, []string{"status", "--json"}):
 			return []byte(f.status), nil
@@ -128,7 +128,7 @@ func (f *relayPolicyFixture) client(t *testing.T) *Client {
 			t.Fatalf("unexpected CLI call %v", args)
 			return nil, nil
 		}
-	})).WithOAuth(relayTestCredentials, f.httpClient(t))
+	}), relayTestCredentials, f.httpClient(t))
 }
 
 func TestPeerRelayPolicyLifecycle(t *testing.T) {
@@ -139,8 +139,8 @@ func TestPeerRelayPolicyLifecycle(t *testing.T) {
   "future":{"large":9007199254740993},
 }`
 	f := &relayPolicyFixture{policy: original}
-	c := f.client(t)
-	if err := c.SetPeerRelay(t.Context(), true, 40001); err != nil {
+	f.setup(t)
+	if err := SetPeerRelay(t.Context(), true, 40001); err != nil {
 		t.Fatal(err)
 	}
 	if f.posts != 1 || f.gets != 2 || f.localWrites != 1 || f.port == nil || *f.port != 40001 {
@@ -164,7 +164,7 @@ func TestPeerRelayPolicyLifecycle(t *testing.T) {
 		t.Fatalf("existing policy changed: %s", f.policy)
 	}
 	for _, port := range []int{40001, 45678} {
-		if err := c.SetPeerRelay(t.Context(), true, port); err != nil {
+		if err := SetPeerRelay(t.Context(), true, port); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,16 +172,16 @@ func TestPeerRelayPolicyLifecycle(t *testing.T) {
 		t.Fatalf("duplicate write/token: %+v", f)
 	}
 	requests := len(f.requests)
-	if err := c.SetPeerRelay(t.Context(), false, 40001); err != nil {
+	if err := SetPeerRelay(t.Context(), false, 40001); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.requests) != requests || f.port != nil || f.posts != 1 {
 		t.Fatal("disable changed cloud policy")
 	}
-	if err := c.UpdateOAuthCredentials(t.Context(), func(context.Context) error { return nil }); err != nil {
+	if err := UpdateOAuthCredentials(t.Context(), func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.api.tokens) != 0 {
+	if len(gAPI.tokens) != 0 {
 		t.Fatal("cached token survived credential update")
 	}
 }
@@ -189,44 +189,44 @@ func TestPeerRelayPolicyLifecycle(t *testing.T) {
 func TestPeerRelayPolicyFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		configure func(*relayPolicyFixture, *Client)
+		configure func(*relayPolicyFixture)
 		want      error
 		posts     int
 	}{
-		{"no configuration", func(_ *relayPolicyFixture, c *Client) { c.api = nil }, ErrPeerRelayCredentials, 0},
-		{"no credentials", func(_ *relayPolicyFixture, c *Client) {
-			c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+		{"no configuration", func(_ *relayPolicyFixture) { gAPI = nil }, ErrPeerRelayCredentials, 0},
+		{"no credentials", func(_ *relayPolicyFixture) {
+			gAPI.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 		}, ErrPeerRelayCredentials, 0},
-		{"credential read fails", func(_ *relayPolicyFixture, c *Client) {
-			c.api.load = func(context.Context) (OAuthCredentials, error) {
+		{"credential read fails", func(_ *relayPolicyFixture) {
+			gAPI.load = func(context.Context) (OAuthCredentials, error) {
 				return OAuthCredentials{}, errors.New("private database")
 			}
 		}, ErrPeerRelayCredentials, 0},
-		{"token denied", func(f *relayPolicyFixture, _ *Client) { f.failToken = 400 }, ErrPeerRelayCredentials, 0},
-		{"read denied", func(f *relayPolicyFixture, _ *Client) { f.failRead = 403 }, ErrPeerRelayCredentials, 0},
-		{"read failure", func(f *relayPolicyFixture, _ *Client) { f.failRead = 503 }, ErrPeerRelayPolicy, 0},
-		{"missing ETag", func(f *relayPolicyFixture, _ *Client) { f.missingETag = true }, ErrPeerRelayPolicy, 0},
-		{"invalid policy", func(f *relayPolicyFixture, _ *Client) { f.policy = `{"grants":{}}` }, ErrPeerRelayPolicy, 0},
-		{"write denied", func(f *relayPolicyFixture, _ *Client) { f.failWrite = 403 }, ErrPeerRelayCredentials, 1},
-		{"write rejected", func(f *relayPolicyFixture, _ *Client) { f.failWrite = 400 }, ErrPeerRelayPolicy, 1},
-		{"concurrent edit", func(f *relayPolicyFixture, _ *Client) { f.failWrite = 412 }, ErrPeerRelayPolicyConflict, 1},
-		{"failed readback", func(f *relayPolicyFixture, _ *Client) { f.readbackMissing = true }, ErrPeerRelayPolicy, 1},
-		{"missing identity", func(f *relayPolicyFixture, _ *Client) { f.status = `{"BackendState":"NeedsLogin"}` }, ErrPeerRelayIdentity, 0},
-		{"identity changed", func(f *relayPolicyFixture, _ *Client) {
+		{"token denied", func(f *relayPolicyFixture) { f.failToken = 400 }, ErrPeerRelayCredentials, 0},
+		{"read denied", func(f *relayPolicyFixture) { f.failRead = 403 }, ErrPeerRelayCredentials, 0},
+		{"read failure", func(f *relayPolicyFixture) { f.failRead = 503 }, ErrPeerRelayPolicy, 0},
+		{"missing ETag", func(f *relayPolicyFixture) { f.missingETag = true }, ErrPeerRelayPolicy, 0},
+		{"invalid policy", func(f *relayPolicyFixture) { f.policy = `{"grants":{}}` }, ErrPeerRelayPolicy, 0},
+		{"write denied", func(f *relayPolicyFixture) { f.failWrite = 403 }, ErrPeerRelayCredentials, 1},
+		{"write rejected", func(f *relayPolicyFixture) { f.failWrite = 400 }, ErrPeerRelayPolicy, 1},
+		{"concurrent edit", func(f *relayPolicyFixture) { f.failWrite = 412 }, ErrPeerRelayPolicyConflict, 1},
+		{"failed readback", func(f *relayPolicyFixture) { f.readbackMissing = true }, ErrPeerRelayPolicy, 1},
+		{"missing identity", func(f *relayPolicyFixture) { f.status = `{"BackendState":"NeedsLogin"}` }, ErrPeerRelayIdentity, 0},
+		{"identity changed", func(f *relayPolicyFixture) {
 			f.afterRead = func() { f.status = strings.ReplaceAll(f.status, "100.64.0.1", "100.64.0.2") }
 		}, ErrPeerRelayIdentity, 0},
-		{"credentials changed", func(f *relayPolicyFixture, c *Client) {
+		{"credentials changed", func(f *relayPolicyFixture) {
 			f.afterRead = func() {
-				c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+				gAPI.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 			}
 		}, ErrPeerRelayIdentity, 0},
-		{"redirect blocked", func(f *relayPolicyFixture, _ *Client) { f.failWrite = 307 }, ErrPeerRelayPolicy, 1},
+		{"redirect blocked", func(f *relayPolicyFixture) { f.failWrite = 307 }, ErrPeerRelayPolicy, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &relayPolicyFixture{policy: `{}`}
-			c := f.client(t)
-			tc.configure(f, c)
-			if err := c.SetPeerRelay(t.Context(), true, 40001); !errors.Is(err, tc.want) {
+			f.setup(t)
+			tc.configure(f)
+			if err := SetPeerRelay(t.Context(), true, 40001); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			if f.posts != tc.posts || f.localWrites != 0 {
@@ -235,7 +235,7 @@ func TestPeerRelayPolicyFailures(t *testing.T) {
 			// Disabling remains available even when policy or credentials fail.
 			f.port = new(uint16(40001))
 			requests := len(f.requests)
-			if err := c.SetPeerRelay(t.Context(), false, 40001); err != nil || len(f.requests) != requests {
+			if err := SetPeerRelay(t.Context(), false, 40001); err != nil || len(f.requests) != requests {
 				t.Fatalf("disable: %v", err)
 			}
 		})
@@ -278,9 +278,9 @@ func TestAddPeerRelayGrant(t *testing.T) {
 func TestPeerRelayPolicyCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &relayPolicyFixture{policy: `{}`}
-		c := f.client(t)
+		f.setup(t)
 		f.afterRead = func() { time.Sleep(2 * time.Second) }
-		if err := c.SetPeerRelay(t.Context(), true, 40001); err == nil {
+		if err := SetPeerRelay(t.Context(), true, 40001); err == nil {
 			t.Fatal("deadline ignored")
 		}
 		if f.posts != 0 || f.localWrites != 0 {
@@ -318,15 +318,15 @@ func TestPeerRelayTarget(t *testing.T) {
 func TestPeerRelayPolicySerializesCredentialRemoval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &relayPolicyFixture{policy: `{}`}
-		c := f.client(t)
+		f.setup(t)
 		release := make(chan struct{})
 		f.afterRead = func() { <-release }
 		saved, removed := make(chan error, 1), make(chan error, 1)
-		go func() { saved <- c.SetPeerRelay(t.Context(), true, 40001) }()
+		go func() { saved <- SetPeerRelay(t.Context(), true, 40001) }()
 		synctest.Wait()
 		go func() {
-			removed <- c.UpdateOAuthCredentials(t.Context(), func(context.Context) error {
-				c.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
+			removed <- UpdateOAuthCredentials(t.Context(), func(context.Context) error {
+				gAPI.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, nil }
 				return nil
 			})
 		}()
@@ -344,10 +344,10 @@ func TestPeerRelayPolicySerializesCredentialRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		requests := len(f.requests)
-		if err := c.SetPeerRelay(t.Context(), true, 40001); !errors.Is(err, ErrPeerRelayCredentials) {
+		if err := SetPeerRelay(t.Context(), true, 40001); !errors.Is(err, ErrPeerRelayCredentials) {
 			t.Fatal(err)
 		}
-		if len(f.requests) != requests || len(c.api.tokens) != 0 {
+		if len(f.requests) != requests || len(gAPI.tokens) != 0 {
 			t.Fatal("cloud access after credential removal")
 		}
 	})

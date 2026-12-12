@@ -24,15 +24,14 @@ func TestLogout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls [][]string
-			var client *Client
-			client = NewClient("/usr/bin/tailscale", "/run/test.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+			setup("/usr/bin/tailscale", "/run/test.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				if binary != "/usr/bin/tailscale" || args[0] != "--socket=/run/test.sock" {
 					t.Fatalf("unexpected command %s %v", binary, args)
 				}
 				if _, ok := ctx.Deadline(); !ok {
 					t.Fatal("missing command deadline")
 				}
-				if len(client.mutations) != 1 || client.keyRenewal != nil {
+				if len(gMutations) != 1 || gKeyRenewal != nil {
 					t.Fatal("logout must hold the mutation lock and invalidate renewal before the command")
 				}
 				args = args[1:]
@@ -47,8 +46,8 @@ func TestLogout(t *testing.T) {
 					return nil, nil
 				}
 			}))
-			client.keyRenewal = &keyRenewalAttempt{id: "old-attempt", previousKey: "old-key"}
-			if err := client.Logout(t.Context()); !errors.Is(err, tc.wantErr) {
+			gKeyRenewal = &keyRenewalAttempt{id: "old-attempt", previousKey: "old-key"}
+			if err := Logout(t.Context()); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("got %v, want %v", err, tc.wantErr)
 			}
 			wantCalls := [][]string{{"logout"}, {"status", "--json"}}
@@ -58,10 +57,10 @@ func TestLogout(t *testing.T) {
 			if !reflect.DeepEqual(calls, wantCalls) {
 				t.Fatalf("commands=%v, want %v", calls, wantCalls)
 			}
-			if len(client.mutations) != 0 || client.keyRenewal != nil {
+			if len(gMutations) != 0 || gKeyRenewal != nil {
 				t.Fatal("logout leaked a lock or retained an old renewal")
 			}
-			if _, err := client.BeginNodeKeyRenewal(t.Context(), "old-attempt"); !errors.Is(err, ErrKeyRenewalChanged) {
+			if _, err := BeginNodeKeyRenewal(t.Context(), "old-attempt"); !errors.Is(err, ErrKeyRenewalChanged) {
 				t.Fatalf("old sign-in attempt was not rejected: %v", err)
 			}
 		})
@@ -70,7 +69,7 @@ func TestLogout(t *testing.T) {
 
 func TestLogoutClearsPendingRenewal(t *testing.T) {
 	for _, started := range []bool{false, true} {
-		client := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		setup("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if reflect.DeepEqual(args, []string{"logout"}) {
 				return nil, nil
 			}
@@ -79,14 +78,14 @@ func TestLogoutClearsPendingRenewal(t *testing.T) {
 			}
 			return []byte(`{"BackendState":"NeedsLogin","HaveNodeKey":false}`), nil
 		}))
-		client.keyRenewal = &keyRenewalAttempt{id: "old-attempt"}
+		gKeyRenewal = &keyRenewalAttempt{id: "old-attempt"}
 		if started {
-			client.keyRenewal.startedAt = time.Now()
+			gKeyRenewal.startedAt = time.Now()
 		}
-		if err := client.Logout(t.Context()); err != nil {
+		if err := Logout(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		value, err := client.KeyRenewal(t.Context())
+		value, err := GetKeyRenewal(t.Context())
 		if err != nil || value.State != "IDLE" || !value.CanRenew || value.AttemptID != "" || value.AuthURL != "" {
 			t.Fatalf("renewal after logout=%+v err=%v", value, err)
 		}
@@ -94,27 +93,27 @@ func TestLogoutClearsPendingRenewal(t *testing.T) {
 }
 
 func TestLogoutLockAndTimeout(t *testing.T) {
-	client := NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		t.Fatal("must not run while locked or already cancelled")
 		return nil, nil
 	}))
 	attempt := &keyRenewalAttempt{id: "keep-until-write"}
-	client.keyRenewal = attempt
-	client.mutations <- struct{}{}
-	if err := client.Logout(t.Context()); !errors.Is(err, ErrConnectionUnavailable) {
+	gKeyRenewal = attempt
+	gMutations <- struct{}{}
+	if err := Logout(t.Context()); !errors.Is(err, ErrConnectionUnavailable) {
 		t.Fatal(err)
 	}
-	<-client.mutations
+	<-gMutations
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := client.Logout(ctx); !errors.Is(err, ErrConnectionUnavailable) {
+	if err := Logout(ctx); !errors.Is(err, ErrConnectionUnavailable) {
 		t.Fatal(err)
 	}
-	if client.keyRenewal != attempt || len(client.mutations) != 0 {
+	if gKeyRenewal != attempt || len(gMutations) != 0 {
 		t.Fatal("cancellation before execution changed the attempt or leaked the lock")
 	}
 	calls := 0
-	client = NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		calls++
 		if !reflect.DeepEqual(args, []string{"logout"}) {
 			t.Fatal(args)
@@ -122,10 +121,10 @@ func TestLogoutLockAndTimeout(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
-	if err := client.Logout(t.Context()); !errors.Is(err, ErrLogoutApply) {
+	if err := Logout(t.Context()); !errors.Is(err, ErrLogoutApply) {
 		t.Fatal(err)
 	}
-	if calls != 1 || len(client.mutations) != 0 {
+	if calls != 1 || len(gMutations) != 0 {
 		t.Fatal("timed-out logout was retried or leaked the mutation lock")
 	}
 }

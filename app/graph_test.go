@@ -16,6 +16,7 @@ import (
 	"github.com/pancpp/nanotail-portal/app/graph"
 	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/device"
+	"github.com/pancpp/nanotail-portal/tailscale"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
@@ -26,7 +27,14 @@ func TestGraphQLErrorPresenter(t *testing.T) {
 		t.Fatalf("nil error became %v", got)
 	}
 	for _, expected := range []error{auth.ErrUnauthorized, graph.ErrInvalidPassword, graph.ErrInvalidCredential, graph.ErrTailscaleAdmin, graph.ErrTailscaleStatus, graph.ErrDeviceStatus,
-		graph.ErrNetworkActivity, graph.ErrNetworkActivityHistory, graph.ErrDeviceAdmin, device.ErrInvalidIP, device.ErrConfigBusy, device.ErrConfigUnavailable, device.ErrConfigApply, device.ErrConfigRecovery} {
+		graph.ErrNetworkActivity, graph.ErrNetworkActivityHistory, graph.ErrDeviceAdmin, device.ErrInvalidIP, device.ErrConfigBusy, device.ErrConfigUnavailable, device.ErrConfigApply, device.ErrConfigRecovery,
+		graph.ErrHostnameAdmin, device.ErrInvalidHostname, device.ErrReservedHostname, device.ErrHostnameBusy, device.ErrHostnameApply,
+		graph.ErrRoutingAdmin, tailscale.ErrRoutingUnavailable, tailscale.ErrSubnetRoutesInvalid, tailscale.ErrRoutingStopped, tailscale.ErrRoutingApply, tailscale.ErrRoutingPersistence,
+		graph.ErrPeerRelayAdmin, tailscale.ErrPeerRelayPort, tailscale.ErrPeerRelayUnavailable, tailscale.ErrPeerRelayApply, tailscale.ErrPeerRelayCredentials,
+		tailscale.ErrPeerRelayIdentity, tailscale.ErrPeerRelayPolicy, tailscale.ErrPeerRelayPolicyConflict,
+		graph.ErrConnectionAdmin, tailscale.ErrConnectionUnavailable, tailscale.ErrConnectionLogin, tailscale.ErrConnectionApply, tailscale.ErrLogoutApply,
+		graph.ErrKeyRenewalAdmin, tailscale.ErrKeyRenewalUnavailable, tailscale.ErrKeyRenewalUnconfigured, tailscale.ErrKeyRenewalStart, tailscale.ErrKeyRenewalDisabled,
+		tailscale.ErrKeyRenewalURL, tailscale.ErrKeyRenewalChanged, tailscale.ErrKeyRenewalStarted} {
 		wrapped := &gqlerror.Error{Err: fmt.Errorf("resolver: %w", expected), Message: expected.Error()}
 		for _, err := range []error{expected, fmt.Errorf("resolver: %w", expected), wrapped, fmt.Errorf("execution: %w", wrapped)} {
 			got := presentGraphQLError(ctx, err)

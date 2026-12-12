@@ -46,6 +46,15 @@ func Init(ctx context.Context) error {
 	if err := auth.Init(); err != nil {
 		return err
 	}
+	// Factory reset logs out through tailscale, so configure it first.
+	tailscale.Init(tailscale.Options{
+		SubnetDefaults: database.NewRoutingDefaultsStore(database.DB()),
+		DetectSubnets: func(ctx context.Context) ([]string, error) {
+			host, err := device.NewReader().RoutingStatus(ctx)
+			return host.DefaultSubnetRoutes, err
+		},
+		LoadOAuth: loadRoutingCredentials,
+	})
 	factoryreset.Init(ctx)
 	runtime, err := start(ctx)
 	if err != nil {
@@ -76,8 +85,7 @@ func start(ctx context.Context) (*Runtime, error) {
 	}
 
 	upgrades := upgrade.Default()
-	client := newTailscaleClient()
-	if err := initAPIsWithClient(e, client, graphQLServices{upgrades: upgrades}); err != nil {
+	if err := initAPIs(e, graphQLServices{upgrades: upgrades}); err != nil {
 		return nil, err
 	}
 	// Stop admitting new work before shutdown drains already-running handlers.
@@ -116,7 +124,7 @@ func start(ctx context.Context) (*Runtime, error) {
 
 	go func() {
 		defer close(runtime.routingDone)
-		client.MaintainRouting(collectorCtx)
+		tailscale.MaintainRouting(collectorCtx)
 	}()
 
 	// Start echo server
@@ -185,15 +193,11 @@ func jwtMiddleware() echo.MiddlewareFunc {
 	})
 }
 
-func initAPIs(e *echo.Echo) error {
-	return initAPIsWithClient(e, newTailscaleClient())
-}
-
-func initAPIsWithClient(e *echo.Echo, client *tailscale.Client, services ...graphQLServices) error {
+func initAPIs(e *echo.Echo, services graphQLServices) error {
 	// Only login needs no header authentication
 	e.POST("/api/login", handleLogin)
 
-	initGraphQLAPI(e, newGraphQLServerWithClient(client, services...))
+	initGraphQLAPI(e, newGraphQLServer(services))
 	return nil
 }
 

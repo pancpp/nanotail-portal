@@ -30,14 +30,14 @@ func canEnable(status Status) bool {
 	}
 }
 
-func (c *Client) Connection(ctx context.Context) (Connection, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func GetConnection(ctx context.Context) (Connection, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return Connection{}, ErrConnectionUnavailable
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return Connection{}, ErrConnectionUnavailable
 	}
@@ -46,24 +46,24 @@ func (c *Client) Connection(ctx context.Context) (Connection, error) {
 
 // SetEnabled only resumes/pauses this device. Never log out, reset preferences,
 // start interactive enrollment, or use saved OAuth credentials for enrollment.
-func (c *Client) SetEnabled(ctx context.Context, enabled bool) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func SetEnabled(ctx context.Context, enabled bool) error {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ErrConnectionUnavailable
 	}
 	if ctx.Err() != nil {
 		return ErrConnectionUnavailable
 	}
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return ErrConnectionUnavailable
 	}
 	if enabled {
-		status, err := c.Status(ctx)
+		status, err := GetStatus(ctx)
 		if err != nil {
 			return ErrConnectionUnavailable
 		}
@@ -80,10 +80,10 @@ func (c *Client) SetEnabled(ctx context.Context, enabled bool) error {
 	}
 	// A bare up preserves existing preferences. Do not add --reset, --auth-key,
 	// or even --timeout: bound execution with the context, not CLI flags.
-	if _, err := c.run(ctx, command); err != nil {
+	if _, err := run(ctx, command); err != nil {
 		return ErrConnectionApply
 	}
-	prefs, err = c.Config(ctx)
+	prefs, err = GetConfig(ctx)
 	if err != nil || prefs.WantRunning != enabled {
 		return ErrConnectionApply
 	}

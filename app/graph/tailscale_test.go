@@ -24,8 +24,8 @@ func (r statusRunner) Run(context.Context, string, ...string) ([]byte, error) { 
 
 func queryStatus(t *testing.T, data []byte) (*model.TailscaleStatus, map[string]json.RawMessage) {
 	t.Helper()
-	client := tailscale.NewClient("tailscale", "", time.Second, statusRunner(data))
-	server := handler.New(NewExecutableSchema(Config{Resolvers: &Resolver{Tailscale: client}}))
+	tailscale.Init(tailscale.Options{Runner: statusRunner(data)})
+	server := handler.New(NewExecutableSchema(Config{Resolvers: &Resolver{}}))
 	server.AddTransport(transport.POST{})
 	const query = `query {
 	  tailscaleStatus {

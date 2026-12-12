@@ -17,17 +17,11 @@ type SubnetDefaultsStore interface {
 	MarkConfigured(context.Context) error
 }
 
-// WithSubnetDefaults installs the default policy before the client is shared.
-func (c *Client) WithSubnetDefaults(store SubnetDefaultsStore, detect func(context.Context) ([]string, error)) *Client {
-	c.subnetDefaults, c.detectSubnets = store, detect
-	return c
-}
-
-func (c *Client) subnetDefaultsPending(ctx context.Context) (bool, error) {
-	if c.subnetDefaults == nil {
+func subnetDefaultsPending(ctx context.Context) (bool, error) {
+	if gSubnetDefaults == nil {
 		return false, nil
 	}
-	configured, err := c.subnetDefaults.Configured(ctx)
+	configured, err := gSubnetDefaults.Configured(ctx)
 	if err != nil {
 		return false, ErrRoutingUnavailable
 	}
@@ -37,9 +31,9 @@ func (c *Client) subnetDefaultsPending(ctx context.Context) (bool, error) {
 // claimSubnetChoice is called under the mutation lock before an explicit write.
 // Even an uncertain/failed command must not allow a background default to undo
 // the user's intent. Invalid inputs never reach this point.
-func (c *Client) claimSubnetChoice(ctx context.Context) error {
-	if c.subnetDefaults != nil {
-		if err := c.subnetDefaults.MarkConfigured(ctx); err != nil {
+func claimSubnetChoice(ctx context.Context) error {
+	if gSubnetDefaults != nil {
+		if err := gSubnetDefaults.MarkConfigured(ctx); err != nil {
 			return ErrRoutingPersistence
 		}
 	}
@@ -49,44 +43,44 @@ func (c *Client) claimSubnetChoice(ctx context.Context) error {
 // ensureSubnetDefaults advertises the local LAN once, without a browser visit.
 // Existing/custom routes are adopted unchanged. Missing LAN or Tailscale is
 // retried later, but a saved choice (including off) is never auto-enabled again.
-func (c *Client) ensureSubnetDefaults(ctx context.Context) error {
-	if c.subnetDefaults == nil {
+func ensureSubnetDefaults(ctx context.Context) error {
+	if gSubnetDefaults == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	pending, err := c.subnetDefaultsPending(ctx)
+	pending, err := subnetDefaultsPending(ctx)
 	if err != nil || !pending {
 		return err
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
 	if !status.HaveNodeKey || status.BackendState != "Running" {
 		return nil
 	}
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
 	if len(prefs.AdvertiseRoutes) > 0 {
 		// Also handles a successful CLI write whose reply or marker write was lost.
-		return c.claimSubnetChoice(ctx)
+		return claimSubnetChoice(ctx)
 	}
-	if c.detectSubnets == nil {
+	if gDetectSubnets == nil {
 		return ErrSubnetDefaultsUnavailable
 	}
-	routes, err := c.detectSubnets(ctx)
+	routes, err := gDetectSubnets(ctx)
 	if err != nil {
 		return ErrSubnetDefaultsUnavailable
 	}
@@ -94,11 +88,11 @@ func (c *Client) ensureSubnetDefaults(ctx context.Context) error {
 	if err != nil || len(routes) == 0 {
 		return ErrSubnetDefaultsUnavailable
 	}
-	if err := c.applyRouting(ctx, routes); err != nil {
+	if err := applyRouting(ctx, routes); err != nil {
 		return err
 	}
 	// Do not mark before a default write: failed first-time setup must retry.
-	if err := c.claimSubnetChoice(ctx); err != nil {
+	if err := claimSubnetChoice(ctx); err != nil {
 		return ErrRoutingApply // CLI already applied; next check adopts its readback.
 	}
 	return nil

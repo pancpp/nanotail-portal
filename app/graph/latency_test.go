@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
@@ -46,8 +45,8 @@ type latencyContextKey struct{}
 
 func TestPeerLatencyIsOnlyMeasuredWhenSelected(t *testing.T) {
 	runner := &latencyRunner{}
-	client := tailscale.NewClient("tailscale", "", time.Second, runner)
-	server := handler.New(NewExecutableSchema(Config{Resolvers: &Resolver{Tailscale: client, PeerPinger: client}}))
+	tailscale.Init(tailscale.Options{Runner: runner})
+	server := handler.New(NewExecutableSchema(Config{Resolvers: &Resolver{}}))
 	server.AddTransport(transport.POST{})
 	query := func(fields string) []map[string]any {
 		t.Helper()

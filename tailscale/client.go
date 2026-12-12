@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"os/exec"
 	"regexp"
@@ -35,43 +36,64 @@ func (execRunner) Run(ctx context.Context, binary string, args ...string) ([]byt
 	return data, err
 }
 
-type Client struct {
-	binary    string
-	socket    string
-	timeout   time.Duration
-	runner    Runner
-	mutations chan struct{}
-	pings     chan struct{}
-	// Protected by mutations; authentication URLs are never retained here.
-	keyRenewal     *keyRenewalAttempt
-	subnetDefaults SubnetDefaultsStore
-	detectSubnets  func(context.Context) ([]string, error)
-	api            *apiClient // set by WithOAuth
-	approval       *routeApproval
+// Options configures the package. A nil field keeps its feature disabled or
+// selects the default.
+type Options struct {
+	// Runner executes the tailscale CLI; nil runs the configured binary.
+	Runner Runner
+	// SubnetDefaults and DetectSubnets advertise the local LAN once by default.
+	SubnetDefaults SubnetDefaultsStore
+	DetectSubnets  func(context.Context) ([]string, error)
+	// LoadOAuth enables OAuth route approval and peer-relay policy updates.
+	LoadOAuth func(context.Context) (OAuthCredentials, error)
+	// HTTPClient carries Tailscale API requests; nil uses a default client.
+	HTTPClient *http.Client
 }
 
-// NewClientFromConfig returns a client for the configured tailscale binary
-// and socket, with tailscale_timeout bounding each command (15s if invalid).
-func NewClientFromConfig() *Client {
+// Package state. Init replaces all of it; device mutations are serialized
+// through gMutations and pings are limited by gPings.
+var (
+	gBinary    = "tailscale"
+	gSocket    string
+	gTimeout          = 15 * time.Second
+	gRunner    Runner = execRunner{}
+	gMutations        = make(chan struct{}, 1)
+	gPings            = make(chan struct{}, 4)
+	// Protected by gMutations; authentication URLs are never retained here.
+	gKeyRenewal     *keyRenewalAttempt
+	gSubnetDefaults SubnetDefaultsStore
+	gDetectSubnets  func(context.Context) ([]string, error)
+	gAPI            *apiClient // set when Options.LoadOAuth is given
+	gApproval       *routeApproval
+)
+
+// Init configures the package for the tailscale_binary and tailscale_socket
+// settings, with tailscale_timeout bounding each command (15s if invalid). It
+// resets all state, so call it once before any other function or worker.
+func Init(opts Options) {
 	timeout, err := time.ParseDuration(conf.GetString("tailscale_timeout"))
 	if err != nil || timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	return NewClient(conf.GetString("tailscale_binary"), conf.GetString("tailscale_socket"), timeout, nil)
+	gBinary, gSocket, gTimeout = conf.GetString("tailscale_binary"), conf.GetString("tailscale_socket"), timeout
+	gRunner = opts.Runner
+	if gRunner == nil {
+		gRunner = execRunner{}
+	}
+	gMutations, gPings = make(chan struct{}, 1), make(chan struct{}, 4)
+	gKeyRenewal = nil
+	gSubnetDefaults, gDetectSubnets = opts.SubnetDefaults, opts.DetectSubnets
+	gAPI, gApproval = nil, nil
+	if opts.LoadOAuth != nil {
+		gAPI, gApproval = newAPIClient(opts.LoadOAuth, opts.HTTPClient), &routeApproval{}
+	}
 }
 
-func NewClient(binary, socket string, timeout time.Duration, runner Runner) *Client {
-	if runner == nil {
-		runner = execRunner{}
+func run(ctx context.Context, args ...string) ([]byte, error) {
+	if gSocket != "" {
+		args = append([]string{"--socket=" + gSocket}, args...)
 	}
-	return &Client{binary: binary, socket: socket, timeout: timeout, runner: runner, mutations: make(chan struct{}, 1), pings: make(chan struct{}, 4)}
-}
-
-func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
-	if c.socket != "" {
-		args = append([]string{"--socket=" + c.socket}, args...)
-	}
-	data, err := c.runner.Run(ctx, c.binary, args...)
+	data, err := gRunner.Run(ctx, gBinary, args...)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -199,10 +221,10 @@ type Status struct {
 	ObservedAt     time.Time
 }
 
-func (c *Client) Status(ctx context.Context) (Status, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func GetStatus(ctx context.Context) (Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
-	data, err := c.run(ctx, "status", "--json")
+	data, err := run(ctx, "status", "--json")
 	if err != nil {
 		return Status{}, err
 	}
@@ -267,10 +289,10 @@ type Config struct {
 	exitRoutes             []string
 }
 
-func (c *Client) Config(ctx context.Context) (Config, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func GetConfig(ctx context.Context) (Config, error) {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
-	data, err := c.run(ctx, "debug", "prefs")
+	data, err := run(ctx, "debug", "prefs")
 	if err != nil {
 		return Config{}, err
 	}

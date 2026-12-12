@@ -21,19 +21,19 @@ func exitNodeConfigured(prefs Config) bool {
 // ensureExitNode reconciles the appliance's fixed role. It never logs in,
 // starts a paused daemon, changes OS forwarding, or replaces subnet routes.
 // The same lock as user mutations prevents races with logout and route changes.
-func (c *Client) ensureExitNode(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func ensureExitNode(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.mutations <- struct{}{}:
-		defer func() { <-c.mutations }()
+	case gMutations <- struct{}{}:
+		defer func() { <-gMutations }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
@@ -45,7 +45,7 @@ func (c *Client) ensureExitNode(ctx context.Context) error {
 	default:
 		return nil // Wait for sign-in/approval; never resume it ourselves.
 	}
-	prefs, err := c.Config(ctx)
+	prefs, err := GetConfig(ctx)
 	if err != nil {
 		return ErrRoutingUnavailable
 	}
@@ -57,10 +57,10 @@ func (c *Client) ensureExitNode(ctx context.Context) error {
 	if err != nil {
 		return ErrRoutingApply
 	}
-	if _, err := c.run(ctx, args...); err != nil {
+	if _, err := run(ctx, args...); err != nil {
 		return ErrRoutingApply
 	}
-	prefs, err = c.Config(ctx)
+	prefs, err = GetConfig(ctx)
 	if err != nil || !exitNodeConfigured(prefs) {
 		return ErrRoutingApply
 	}
@@ -69,9 +69,9 @@ func (c *Client) ensureExitNode(ctx context.Context) error {
 
 // MaintainRouting checks at startup and after daemon/sign-in recovery. Each
 // retry reads fresh state first, so an uncertain write is not blindly repeated.
-func (c *Client) MaintainRouting(ctx context.Context) {
+func MaintainRouting(ctx context.Context) {
 	maintainExitNode(ctx, func(ctx context.Context) error {
-		return errors.Join(c.ensureExitNode(ctx), c.ensureSubnetDefaults(ctx), c.ensureRouteApproval(ctx))
+		return errors.Join(ensureExitNode(ctx), ensureSubnetDefaults(ctx), ensureRouteApproval(ctx))
 	}, func(err error) {
 		log.Printf("(routing) unable to ensure advertisements or approval: %v", err)
 	})

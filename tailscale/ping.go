@@ -9,17 +9,17 @@ import (
 
 // Ping measures one WireGuard round trip only when explicitly requested. It
 // shares a concurrency limit across requests and never schedules background work.
-func (c *Client) Ping(ctx context.Context, address string) (time.Duration, error) {
+func Ping(ctx context.Context, address string) (time.Duration, error) {
 	ip, err := netip.ParseAddr(address)
 	if err != nil || ip.Zone() != "" {
 		return 0, ErrInvalidConfig
 	}
 	requestCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, gTimeout)
 	defer cancel()
 	select {
-	case c.pings <- struct{}{}:
-		defer func() { <-c.pings }()
+	case gPings <- struct{}{}:
+		defer func() { <-gPings }()
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
@@ -33,7 +33,7 @@ func (c *Client) Ping(ctx context.Context, address string) (time.Duration, error
 	// Allow a little command overhead beyond the CLI's two-second probe deadline.
 	ctx, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
-	data, err := c.run(ctx, "ping", "--tsmp", "--c=1", "--timeout=2s", ip.String())
+	data, err := run(ctx, "ping", "--tsmp", "--c=1", "--timeout=2s", ip.String())
 	if err != nil {
 		return 0, err
 	}

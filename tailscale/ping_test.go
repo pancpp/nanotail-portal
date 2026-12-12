@@ -28,7 +28,7 @@ func TestPing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			client := NewClient("/usr/bin/tailscale", "/run/test.sock", 15*time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+			setup("/usr/bin/tailscale", "/run/test.sock", 15*time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				calls++
 				wantArgs := []string{"--socket=/run/test.sock", "ping", "--tsmp", "--c=1", "--timeout=2s", "100.64.0.2"}
 				if binary != "/usr/bin/tailscale" || !reflect.DeepEqual(args, wantArgs) {
@@ -39,7 +39,7 @@ func TestPing(t *testing.T) {
 				}
 				return []byte(tc.output), tc.runErr
 			}))
-			got, err := client.Ping(t.Context(), "100.64.0.2")
+			got, err := Ping(t.Context(), "100.64.0.2")
 			if got != tc.want || !errors.Is(err, tc.wantErr) || calls != 1 {
 				t.Fatalf("Ping = %v, %v (%d calls), want %v, %v", got, err, calls, tc.want, tc.wantErr)
 			}
@@ -48,18 +48,18 @@ func TestPing(t *testing.T) {
 }
 
 func TestPingRejectsInvalidTargetsAndCanceledRequests(t *testing.T) {
-	client := NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		t.Error("unexpected command")
 		return nil, nil
 	}))
 	for _, address := range []string{"", "--help", "host.example", "100.64.0.1; echo secret", "fe80::1%eth0"} {
-		if _, err := client.Ping(t.Context(), address); !errors.Is(err, ErrInvalidConfig) {
+		if _, err := Ping(t.Context(), address); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("accepted invalid address %q: %v", address, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := client.Ping(ctx, "100.64.0.1"); !errors.Is(err, context.Canceled) {
+	if _, err := Ping(ctx, "100.64.0.1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled request: %v", err)
 	}
 }
@@ -67,7 +67,7 @@ func TestPingRejectsInvalidTargetsAndCanceledRequests(t *testing.T) {
 func TestPingBoundsConcurrencyAndCancelsQueuedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
-		client := NewClient("tailscale", "", 15*time.Second, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+		setup("tailscale", "", 15*time.Second, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
 			calls.Add(1)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -76,7 +76,7 @@ func TestPingBoundsConcurrencyAndCancelsQueuedWork(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 12 {
 			wg.Go(func() {
-				if _, err := client.Ping(ctx, "100.64.0.2"); !errors.Is(err, context.Canceled) {
+				if _, err := Ping(ctx, "100.64.0.2"); !errors.Is(err, context.Canceled) {
 					t.Errorf("cancellation: %v", err)
 				}
 			})
@@ -95,12 +95,12 @@ func TestPingBoundsConcurrencyAndCancelsQueuedWork(t *testing.T) {
 
 func TestPingDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := NewClient("tailscale", "", 15*time.Second, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+		setup("tailscale", "", 15*time.Second, runnerFunc(func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}))
 		started := time.Now()
-		if _, err := client.Ping(t.Context(), "100.64.0.2"); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := Ping(t.Context(), "100.64.0.2"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("deadline: %v", err)
 		}
 		if elapsed := time.Since(started); elapsed != 3*time.Second {

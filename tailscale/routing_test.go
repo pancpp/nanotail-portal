@@ -11,7 +11,7 @@ import (
 )
 
 func TestRoutingRead(t *testing.T) {
-	client := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	setup("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		switch strings.Join(args, " ") {
 		case "debug prefs":
 			return []byte(`{"WantRunning":true,"ExitNodeID":"legacy","NoSNAT":true,"AdvertiseRoutes":["0.0.0.0/0","::/0","192.168.2.0/24"],"Persist":{"PrivateNodeKey":"secret"}}`), nil
@@ -22,7 +22,7 @@ func TestRoutingRead(t *testing.T) {
 			return nil, nil
 		}
 	}))
-	value, err := client.Routing(t.Context())
+	value, err := GetRouting(t.Context())
 	if err != nil || !value.UsingExitNode || !value.AdvertiseExitNode || value.SNATEnabled ||
 		!reflect.DeepEqual(value.SubnetRoutes, []string{"192.168.2.0/24"}) || len(value.Health) != 1 {
 		t.Fatalf("routing=%+v err=%v", value, err)
@@ -78,7 +78,7 @@ func TestSetRouting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes [][]string
-			client := NewClient("/usr/bin/tailscale", "/run/custom.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
+			setup("/usr/bin/tailscale", "/run/custom.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
 				if tc.wantErr == ErrSubnetRoutesInvalid {
 					t.Fatal("invalid input ran a command")
 				}
@@ -109,7 +109,7 @@ func TestSetRouting(t *testing.T) {
 					return nil, nil
 				}
 			}))
-			err := client.SetRouting(t.Context(), tc.routes)
+			err := SetRouting(t.Context(), tc.routes)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err=%v want=%v", err, tc.wantErr)
 			}
@@ -128,26 +128,26 @@ func TestSetRouting(t *testing.T) {
 }
 
 func TestSetRoutingMutationLockAndCancellation(t *testing.T) {
-	client := NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		t.Fatal("commands while mutation lock held")
 		return nil, nil
 	}))
-	client.mutations <- struct{}{}
-	if err := client.SetRouting(t.Context(), nil); !errors.Is(err, ErrRoutingUnavailable) {
+	gMutations <- struct{}{}
+	if err := SetRouting(t.Context(), nil); !errors.Is(err, ErrRoutingUnavailable) {
 		t.Fatal(err)
 	}
-	<-client.mutations
-	client = NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	<-gMutations
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		if args[0] != "set" {
 			t.Fatal(args)
 		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
-	if err := client.SetRouting(t.Context(), nil); !errors.Is(err, ErrRoutingApply) {
+	if err := SetRouting(t.Context(), nil); !errors.Is(err, ErrRoutingApply) {
 		t.Fatal(err)
 	}
-	if len(client.mutations) != 0 {
+	if len(gMutations) != 0 {
 		t.Fatal("mutation lock leaked")
 	}
 }

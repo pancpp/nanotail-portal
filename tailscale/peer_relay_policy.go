@@ -54,10 +54,10 @@ func peerRelayTarget(status Status) (relayPolicyTarget, error) {
 	return relayPolicyTarget{status.CurrentTailnet.Name, status.Self.ID, selected.String()}, nil
 }
 
-func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
+func ensurePeerRelayPolicy(ctx context.Context) error {
 	// Tokens and cloud writes use the same mutation lock as local settings and
 	// credential changes. Merely reading relay settings never changes policy.
-	p := c.api
+	p := gAPI
 	if p == nil || p.load == nil {
 		return ErrPeerRelayCredentials
 	}
@@ -66,7 +66,7 @@ func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
 		p.forget()
 		return ErrPeerRelayCredentials
 	}
-	status, err := c.Status(ctx)
+	status, err := GetStatus(ctx)
 	if err != nil {
 		return ErrPeerRelayIdentity
 	}
@@ -81,7 +81,7 @@ func (c *Client) ensurePeerRelayPolicy(ctx context.Context) error {
 		if err != nil || latestCredential != credential {
 			return false
 		}
-		latestStatus, err := c.Status(ctx)
+		latestStatus, err := GetStatus(ctx)
 		if err != nil {
 			return false
 		}

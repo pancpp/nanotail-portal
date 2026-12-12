@@ -23,35 +23,17 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
-func newTailscaleClient() *tailscale.Client {
-	return tailscale.NewClientFromConfig().
-		WithSubnetDefaults(database.NewRoutingDefaultsStore(database.DB()), func(ctx context.Context) ([]string, error) {
-			host, err := device.NewReader().RoutingStatus(ctx)
-			return host.DefaultSubnetRoutes, err
-		}).WithOAuth(loadRoutingCredentials, nil)
-}
-
-func newGraphQLServer() *handler.Server {
-	return newGraphQLServerWithClient(newTailscaleClient())
-}
-
 type graphQLServices struct {
 	upgrades *upgrade.Service
 }
 
-func newGraphQLServerWithClient(client *tailscale.Client, options ...graphQLServices) *handler.Server {
-	var services graphQLServices
-	if len(options) > 0 {
-		services = options[0]
-	}
+func newGraphQLServer(services graphQLServices) *handler.Server {
 	deviceConfig := device.NewConfigurator()
 	srv := handler.New(graph.NewExecutableSchema(graph.Config{Resolvers: &graph.Resolver{
-		Tailscale: client, PeerPinger: client, Routing: client, Connection: client, KeyRenewer: client, Device: device.NewReader(), DeviceConfig: deviceConfig, DeviceHostname: deviceConfig, Traffic: device.NewTrafficReader(),
-		TrafficHistory:   traffic.NewStore(database.DB()),
-		RoutingHost:      device.NewReader(),
-		CredentialWriter: client,
-		PeerRelay:        client,
-		Upgrades:         services.upgrades,
+		Device: device.NewReader(), DeviceConfig: deviceConfig, DeviceHostname: deviceConfig, Traffic: device.NewTrafficReader(),
+		TrafficHistory: traffic.NewStore(database.DB()),
+		RoutingHost:    device.NewReader(),
+		Upgrades:       services.upgrades,
 	}}))
 	srv.SetErrorPresenter(presentGraphQLError)
 	configureUpgradeOperations(srv, services)

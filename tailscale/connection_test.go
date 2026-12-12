@@ -20,7 +20,7 @@ func TestConnectionRead(t *testing.T) {
 		{"Stopped", false, false, false, false}, {"Stopped", false, true, true, false},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
-			client := NewClient("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			setup("tailscale", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 				if reflect.DeepEqual(args, []string{"debug", "prefs"}) {
 					return json.Marshal(map[string]any{"WantRunning": tc.enabled, "Persist": map[string]string{"PrivateNodeKey": "secret"}})
 				}
@@ -33,16 +33,16 @@ func TestConnectionRead(t *testing.T) {
 				}
 				return json.Marshal(status)
 			}))
-			value, err := client.Connection(t.Context())
+			value, err := GetConnection(t.Context())
 			if err != nil || value.Enabled != tc.enabled || value.BackendState != tc.state || value.CanEnable != tc.can {
 				t.Fatalf("connection=%+v err=%v", value, err)
 			}
 		})
 	}
-	client := NewClient("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("private daemon diagnostic")
 	}))
-	if _, err := client.Connection(t.Context()); !errors.Is(err, ErrConnectionUnavailable) {
+	if _, err := GetConnection(t.Context()); !errors.Is(err, ErrConnectionUnavailable) {
 		t.Fatal(err)
 	}
 }
@@ -75,7 +75,7 @@ func TestSetEnabled(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes [][]string
-			client := NewClient("/usr/bin/tailscale", "/run/test.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+			setup("/usr/bin/tailscale", "/run/test.sock", time.Second, runnerFunc(func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 				if _, ok := ctx.Deadline(); !ok {
 					t.Fatal("missing timeout")
 				}
@@ -117,7 +117,7 @@ func TestSetEnabled(t *testing.T) {
 					return nil, nil
 				}
 			}))
-			err := client.SetEnabled(t.Context(), tc.enabled)
+			err := SetEnabled(t.Context(), tc.enabled)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("got %v want %v", err, tc.wantErr)
 			}
@@ -128,7 +128,7 @@ func TestSetEnabled(t *testing.T) {
 			} else if !reflect.DeepEqual(writes, [][]string{{tc.command}}) {
 				t.Fatalf("must only run bare up/down: %v", writes)
 			}
-			if len(client.mutations) != 0 {
+			if len(gMutations) != 0 {
 				t.Fatal("mutation lock leaked")
 			}
 		})
@@ -136,21 +136,21 @@ func TestSetEnabled(t *testing.T) {
 }
 
 func TestConnectionMutationLockAndCancellation(t *testing.T) {
-	client := NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		t.Fatal("must not run while another mutation holds the lock")
 		return nil, nil
 	}))
-	client.mutations <- struct{}{}
-	if err := client.SetEnabled(t.Context(), false); !errors.Is(err, ErrConnectionUnavailable) {
+	gMutations <- struct{}{}
+	if err := SetEnabled(t.Context(), false); !errors.Is(err, ErrConnectionUnavailable) {
 		t.Fatal(err)
 	}
-	<-client.mutations
+	<-gMutations
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := client.SetEnabled(ctx, false); !errors.Is(err, ErrConnectionUnavailable) {
+	if err := SetEnabled(ctx, false); !errors.Is(err, ErrConnectionUnavailable) {
 		t.Fatal(err)
 	}
-	client = NewClient("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	setup("tailscale", "", 20*time.Millisecond, runnerFunc(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		if args[0] == "debug" {
 			return []byte(`{"WantRunning":true}`), nil
 		}
@@ -160,10 +160,10 @@ func TestConnectionMutationLockAndCancellation(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
-	if err := client.SetEnabled(t.Context(), false); !errors.Is(err, ErrConnectionApply) {
+	if err := SetEnabled(t.Context(), false); !errors.Is(err, ErrConnectionApply) {
 		t.Fatal(err)
 	}
-	if len(client.mutations) != 0 {
+	if len(gMutations) != 0 {
 		t.Fatal("mutation lock leaked")
 	}
 }

@@ -71,9 +71,9 @@ func (f *approvalFixture) Run(_ context.Context, _ string, args ...string) ([]by
 		return nil, errors.New("unexpected CLI command")
 	}
 }
-func (f *approvalFixture) client(t *testing.T) *Client {
+func (f *approvalFixture) setup(t *testing.T) {
 	t.Helper()
-	return NewClient("fake", "", time.Second, f).WithOAuth(f.load, &http.Client{Transport: approvalTransport(func(req *http.Request) (*http.Response, error) {
+	setupOAuth("fake", "", time.Second, f, f.load, &http.Client{Transport: approvalTransport(func(req *http.Request) (*http.Response, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if req.URL.Scheme != "https" || req.URL.Host != "api.tailscale.com" {
@@ -133,9 +133,9 @@ func (f *approvalFixture) client(t *testing.T) *Client {
 		}
 	})})
 }
-func approvalState(t *testing.T, client *Client, want string) RouteApproval {
+func approvalState(t *testing.T, want string) RouteApproval {
 	t.Helper()
-	value, err := client.Routing(t.Context())
+	value, err := GetRouting(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,75 +147,75 @@ func approvalState(t *testing.T, client *Client, want string) RouteApproval {
 	}
 	return value.Approval
 }
-func nextApproval(client *Client) {
-	client.approval.mu.Lock()
-	client.approval.nextCheck = time.Time{}
-	client.approval.mu.Unlock()
+func nextApproval() {
+	gApproval.mu.Lock()
+	gApproval.nextCheck = time.Time{}
+	gApproval.mu.Unlock()
 }
 
 func TestOAuthRouteApprovalLifecycle(t *testing.T) {
 	f := newApprovalFixture()
 	// Preserve a route approved by an administrator, even if no longer advertised.
 	f.enabled = []string{"10.10.0.0/16"}
-	client := f.client(t)
-	approvalState(t, client, approvalPending)
+	f.setup(t)
+	approvalState(t, approvalPending)
 	if len(f.requests) != 0 {
 		t.Fatal("query sent cloud requests")
 	}
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	approvalState(t, client, approvalApproved)
+	approvalState(t, approvalApproved)
 	want := []string{"0.0.0.0/0", "10.10.0.0/16", "192.168.42.0/24", "::/0", "fd00:1234::/64"}
 	if len(f.writes) != 1 || !reflect.DeepEqual(f.writes[0], want) || f.gets != 2 || f.tokenCalls != 1 {
 		t.Fatalf("writes=%v gets=%d tokens=%d", f.writes, f.gets, f.tokenCalls)
 	}
 	before := len(f.requests)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.requests) != before {
 		t.Fatal("unchanged approval was not throttled")
 	}
-	nextApproval(client)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	nextApproval()
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.writes) != 1 || f.tokenCalls != 1 {
 		t.Fatal("already-approved routes or token were regenerated")
 	}
-	client.api.expireTokens()
-	nextApproval(client)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	gAPI.expireTokens()
+	nextApproval()
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if f.tokenCalls != 2 {
 		t.Fatal("expired token was reused")
 	}
 
-	if err := client.SetRouting(t.Context(), []string{"10.20.0.0/16"}); err != nil {
+	if err := SetRouting(t.Context(), []string{"10.20.0.0/16"}); err != nil {
 		t.Fatal(err)
 	}
-	approvalState(t, client, approvalPending)
+	approvalState(t, approvalPending)
 	f.advertised = []string{"0.0.0.0/0", "::/0", "10.20.0.0/16"}
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.writes) != 2 || !slices.Contains(f.writes[1], "10.20.0.0/16") {
 		t.Fatal("changed routes not approved")
 	}
-	if err := client.SetRouting(t.Context(), nil); err != nil {
+	if err := SetRouting(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	f.advertised = []string{"0.0.0.0/0", "::/0"}
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.writes) != 2 {
 		t.Fatal("subnet withdrawal revoked approvals")
 	}
 
-	if err := client.UpdateOAuthCredentials(t.Context(), func(context.Context) error {
+	if err := UpdateOAuthCredentials(t.Context(), func(context.Context) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.credential.ClientSecret = "replacement-secret"
@@ -223,17 +223,17 @@ func TestOAuthRouteApprovalLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	approvalState(t, client, approvalPending)
-	if len(client.api.tokens) != 0 {
+	approvalState(t, approvalPending)
+	if len(gAPI.tokens) != 0 {
 		t.Fatal("credential replacement retained token")
 	}
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if f.tokenCalls != 3 {
 		t.Fatal("new credential not used")
 	}
-	if err := client.UpdateOAuthCredentials(t.Context(), func(context.Context) error {
+	if err := UpdateOAuthCredentials(t.Context(), func(context.Context) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.credential = OAuthCredentials{}
@@ -241,12 +241,12 @@ func TestOAuthRouteApprovalLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	approvalState(t, client, approvalDisabled)
+	approvalState(t, approvalDisabled)
 	before = len(f.requests)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.requests) != before || len(client.api.tokens) != 0 {
+	if len(f.requests) != before || len(gAPI.tokens) != 0 {
 		t.Fatal("removed credentials used for API access")
 	}
 }
@@ -255,11 +255,11 @@ func TestOAuthRouteApprovalEmptyAndNormalizedRoutes(t *testing.T) {
 	f := newApprovalFixture()
 	f.enabled = nil // Tolerate a JSON null list before the first approval.
 	f.advertised = []string{"0.0.0.0/0", "::/0", "192.168.42.0/24", "FD00:1234:0:0::/64"}
-	client := f.client(t)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	f.setup(t)
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	approvalState(t, client, approvalApproved)
+	approvalState(t, approvalApproved)
 	if len(f.writes) != 1 {
 		t.Fatal("initial route approval missing")
 	}
@@ -283,8 +283,8 @@ func TestOAuthRouteApprovalReadinessAndIdentity(t *testing.T) {
 			if tc.noCredentials {
 				f.credential = OAuthCredentials{}
 			}
-			client := f.client(t)
-			if err := client.ensureRouteApproval(t.Context()); err != nil {
+			f.setup(t)
+			if err := ensureRouteApproval(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if len(f.requests) != 0 {
@@ -293,13 +293,13 @@ func TestOAuthRouteApprovalReadinessAndIdentity(t *testing.T) {
 		})
 	}
 	f := newApprovalFixture()
-	client := f.client(t)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	f.setup(t)
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	f.deviceID, f.enabled = "nDifferentNode", []string{}
-	approvalState(t, client, approvalPending)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	approvalState(t, approvalPending)
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.writes) != 2 {
@@ -327,17 +327,17 @@ func TestOAuthRouteApprovalFailuresAndRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newApprovalFixture()
 			tc.configure(f)
-			client := f.client(t)
-			if err := client.ensureRouteApproval(t.Context()); !errors.Is(err, tc.want) {
+			f.setup(t)
+			if err := ensureRouteApproval(t.Context()); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v want %v", err, tc.want)
 			}
 			want := approvalError
 			if tc.want == errApprovalPending {
 				want = approvalPending
 			}
-			approvalState(t, client, want)
+			approvalState(t, want)
 			calls := len(f.requests)
-			_ = client.ensureRouteApproval(t.Context())
+			_ = ensureRouteApproval(t.Context())
 			if len(f.requests) != calls {
 				t.Fatal("failure retried without backoff")
 			}
@@ -345,11 +345,11 @@ func TestOAuthRouteApprovalFailuresAndRecovery(t *testing.T) {
 			f.failToken, f.failRead, f.failWrite = 0, 0, 0
 			f.readbackMissing, f.writeLost = false, false
 			f.advertised = []string{"0.0.0.0/0", "::/0", "192.168.42.0/24", "fd00:1234::/64"}
-			nextApproval(client)
-			if err := client.ensureRouteApproval(t.Context()); err != nil {
+			nextApproval()
+			if err := ensureRouteApproval(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			approvalState(t, client, approvalApproved)
+			approvalState(t, approvalApproved)
 			if tc.name == "lost successful reply" && len(f.writes) != lostWrites {
 				t.Fatal("lost write was blindly repeated")
 			}
@@ -373,8 +373,8 @@ func TestOAuthRouteApprovalRechecksBeforeWrite(t *testing.T) {
 					f.state = "Stopped"
 				}
 			}
-			client := f.client(t)
-			if err := client.ensureRouteApproval(t.Context()); !errors.Is(err, errApprovalPending) {
+			f.setup(t)
+			if err := ensureRouteApproval(t.Context()); !errors.Is(err, errApprovalPending) {
 				t.Fatal(err)
 			}
 			if len(f.writes) != 0 {
@@ -415,20 +415,20 @@ func TestOAuthRouteApprovalRejectsMalformedResponsesAndRedirects(t *testing.T) {
 func TestOAuthRouteApprovalCancellationAndCredentialSerialization(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newApprovalFixture()
-		client := f.client(t)
+		f.setup(t)
 		entered := make(chan struct{})
-		client.api.http.Transport = approvalTransport(func(req *http.Request) (*http.Response, error) {
+		gAPI.http.Transport = approvalTransport(func(req *http.Request) (*http.Response, error) {
 			close(entered)
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
-		go func() { done <- client.ensureRouteApproval(ctx) }()
+		go func() { done <- ensureRouteApproval(ctx) }()
 		<-entered
 		cleared := make(chan error, 1)
 		go func() {
-			cleared <- client.UpdateOAuthCredentials(t.Context(), func(context.Context) error {
+			cleared <- UpdateOAuthCredentials(t.Context(), func(context.Context) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				f.credential = OAuthCredentials{}
@@ -448,8 +448,8 @@ func TestOAuthRouteApprovalCancellationAndCredentialSerialization(t *testing.T) 
 		if err := <-cleared; err != nil {
 			t.Fatal(err)
 		}
-		approvalState(t, client, approvalDisabled)
-		if len(client.mutations) != 0 || len(client.api.tokens) != 0 {
+		approvalState(t, approvalDisabled)
+		if len(gMutations) != 0 || len(gAPI.tokens) != 0 {
 			t.Fatal("lock or token retained")
 		}
 	})
@@ -460,14 +460,15 @@ func TestOAuthRouteApprovalStartsWithDefaultLAN(t *testing.T) {
 	f.routes = nil
 	f.advertised = []string{"0.0.0.0/0", "::/0", "192.168.42.0/24"}
 	store := &memorySubnetDefaults{}
-	client := f.client(t).WithSubnetDefaults(store, func(context.Context) ([]string, error) { return []string{"192.168.42.0/24"}, nil })
-	if err := client.ensureExitNode(t.Context()); err != nil {
+	f.setup(t)
+	gSubnetDefaults, gDetectSubnets = store, func(context.Context) ([]string, error) { return []string{"192.168.42.0/24"}, nil }
+	if err := ensureExitNode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ensureSubnetDefaults(t.Context()); err != nil {
+	if err := ensureSubnetDefaults(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !store.configured || len(f.writes) != 1 || !slices.Contains(f.writes[0], "192.168.42.0/24") {
@@ -478,12 +479,12 @@ func TestOAuthRouteApprovalStartsWithDefaultLAN(t *testing.T) {
 func TestOAuthRouteApprovalWorkerLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newApprovalFixture()
-		client := f.client(t)
+		f.setup(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
-		go func() { defer close(done); client.MaintainRouting(ctx) }()
+		go func() { defer close(done); MaintainRouting(ctx) }()
 		synctest.Wait()
-		approvalState(t, client, approvalApproved)
+		approvalState(t, approvalApproved)
 		f.mu.Lock()
 		if len(f.writes) != 1 {
 			t.Fatal("startup did not approve advertisements")
@@ -501,7 +502,7 @@ func TestOAuthRouteApprovalWorkerLifecycle(t *testing.T) {
 		f.mu.Unlock()
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
-		approvalState(t, client, approvalApproved)
+		approvalState(t, approvalApproved)
 		f.mu.Lock()
 		if len(f.writes) != 2 {
 			t.Fatal("worker did not recheck approval")
@@ -509,7 +510,7 @@ func TestOAuthRouteApprovalWorkerLifecycle(t *testing.T) {
 		f.mu.Unlock()
 		cancel()
 		<-done
-		if len(client.mutations) != 0 {
+		if len(gMutations) != 0 {
 			t.Fatal("worker leaked mutation lock")
 		}
 	})
@@ -518,46 +519,46 @@ func TestOAuthRouteApprovalWorkerLifecycle(t *testing.T) {
 func TestOAuthRouteApprovalTimeoutAndStaleStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newApprovalFixture()
-		client := f.client(t)
-		if err := client.ensureRouteApproval(t.Context()); err != nil {
+		f.setup(t)
+		if err := ensureRouteApproval(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(6 * time.Minute)
-		approvalState(t, client, approvalPending)
-		client.api.http.Transport = approvalTransport(func(req *http.Request) (*http.Response, error) {
+		approvalState(t, approvalPending)
+		gAPI.http.Transport = approvalTransport(func(req *http.Request) (*http.Response, error) {
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		})
 		before := time.Now()
-		if err := client.ensureRouteApproval(t.Context()); !errors.Is(err, errApprovalUnavailable) {
+		if err := ensureRouteApproval(t.Context()); !errors.Is(err, errApprovalUnavailable) {
 			t.Fatal(err)
 		}
-		if time.Since(before) > 20*time.Second || len(client.mutations) != 0 {
+		if time.Since(before) > 20*time.Second || len(gMutations) != 0 {
 			t.Fatal("request deadline or lock cleanup failed")
 		}
-		approvalState(t, client, approvalError)
+		approvalState(t, approvalError)
 	})
 }
 
 func TestOAuthRouteApprovalCredentialFailure(t *testing.T) {
 	f := newApprovalFixture()
-	client := f.client(t)
-	if err := client.ensureRouteApproval(t.Context()); err != nil {
+	f.setup(t)
+	if err := ensureRouteApproval(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("private database diagnostic")
-	if err := client.UpdateOAuthCredentials(t.Context(), func(context.Context) error { return failure }); !errors.Is(err, failure) {
+	if err := UpdateOAuthCredentials(t.Context(), func(context.Context) error { return failure }); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
-	if len(client.api.tokens) == 0 {
+	if len(gAPI.tokens) == 0 {
 		t.Fatal("failed credential removal cleared token")
 	}
-	client.api.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, failure }
-	if err := client.ensureRouteApproval(t.Context()); err == nil || strings.Contains(err.Error(), "private") {
+	gAPI.load = func(context.Context) (OAuthCredentials, error) { return OAuthCredentials{}, failure }
+	if err := ensureRouteApproval(t.Context()); err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("unsafe credential read error")
 	}
-	approvalState(t, client, approvalError)
-	if len(client.api.tokens) != 0 {
+	approvalState(t, approvalError)
+	if len(gAPI.tokens) != 0 {
 		t.Fatal("unreadable credential retained cached token")
 	}
 }

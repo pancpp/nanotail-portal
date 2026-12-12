@@ -39,7 +39,7 @@ func TestEnsureExitNode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes, reads int
-			client := NewClient("fake-tailscale", "/run/test.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
+			setup("fake-tailscale", "/run/test.sock", time.Second, runnerFunc(func(_ context.Context, binary string, args ...string) ([]byte, error) {
 				if binary != "fake-tailscale" || args[0] != "--socket=/run/test.sock" {
 					t.Fatalf("%s %v", binary, args)
 				}
@@ -86,7 +86,7 @@ func TestEnsureExitNode(t *testing.T) {
 					return nil, nil
 				}
 			}))
-			err := client.ensureExitNode(t.Context())
+			err := ensureExitNode(t.Context())
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err=%v want=%v", err, tc.want)
 			}
@@ -100,7 +100,7 @@ func TestEnsureExitNode(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "private") {
 				t.Fatal("leaked diagnostics")
 			}
-			if len(client.mutations) != 0 {
+			if len(gMutations) != 0 {
 				t.Fatal("mutation lock leaked")
 			}
 		})
@@ -109,7 +109,7 @@ func TestEnsureExitNode(t *testing.T) {
 
 func TestEnsureExitNodeUncertainWriteReadsBeforeRetry(t *testing.T) {
 	writes := 0
-	client := NewClient("fake", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	setup("fake", "", time.Second, runnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		switch args[0] {
 		case "status":
 			return []byte(`{"BackendState":"Running","HaveNodeKey":true}`), nil
@@ -126,10 +126,10 @@ func TestEnsureExitNodeUncertainWriteReadsBeforeRetry(t *testing.T) {
 			return nil, nil
 		}
 	}))
-	if err := client.ensureExitNode(t.Context()); !errors.Is(err, ErrRoutingApply) {
+	if err := ensureExitNode(t.Context()); !errors.Is(err, ErrRoutingApply) {
 		t.Fatal(err)
 	}
-	if err := client.ensureExitNode(t.Context()); err != nil {
+	if err := ensureExitNode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if writes != 1 {
@@ -139,21 +139,21 @@ func TestEnsureExitNodeUncertainWriteReadsBeforeRetry(t *testing.T) {
 
 func TestEnsureExitNodeMutationLockAndCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := NewClient("fake", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+		setup("fake", "", time.Second, runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 			t.Fatal("command ran after cancellation or while mutation lock held")
 			return nil, nil
 		}))
-		client.mutations <- struct{}{}
-		if err := client.ensureExitNode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		gMutations <- struct{}{}
+		if err := ensureExitNode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
-		<-client.mutations
+		<-gMutations
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := client.ensureExitNode(ctx); !errors.Is(err, context.Canceled) {
+		if err := ensureExitNode(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
-		if len(client.mutations) != 0 {
+		if len(gMutations) != 0 {
 			t.Fatal("mutation lock leaked")
 		}
 	})
