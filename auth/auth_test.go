@@ -1,18 +1,17 @@
-package app
+package auth
 
 import (
 	"context"
 	"errors"
 	"testing"
 
-	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/database"
 	"github.com/uptrace/bun"
 	"golang.org/x/crypto/bcrypt"
 )
 
 // The database package owns a global connection, so these tests run serially.
-func setupAuthDatabase(t *testing.T, ctx context.Context) *bun.DB {
+func setupUserDatabase(t *testing.T, ctx context.Context) *bun.DB {
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -33,7 +32,7 @@ func setupAuthDatabase(t *testing.T, ctx context.Context) *bun.DB {
 }
 
 func TestAuthenticateWithUsernamePassword(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
+	db := setupUserDatabase(t, t.Context())
 	hash, err := bcrypt.GenerateFromPassword([]byte("admin"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +84,10 @@ func TestAuthenticateWithUsernamePassword(t *testing.T) {
 		{"empty credentials", "", "", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := auth.AuthenticateWithUsernamePassword(tt.username, tt.password)
+			got, err := AuthenticateWithUsernamePassword(tt.username, tt.password)
 			if tt.want == nil {
-				if !errors.Is(err, auth.ErrUnauthorized) || got != nil {
-					t.Fatalf("got (%v, %v), want (nil, auth.ErrUnauthorized)", got, err)
+				if !errors.Is(err, ErrUnauthorized) || got != nil {
+					t.Fatalf("got (%v, %v), want (nil, ErrUnauthorized)", got, err)
 				}
 				return
 			}
@@ -103,13 +102,13 @@ func TestAuthenticateWithUsernamePassword(t *testing.T) {
 }
 
 func TestAuthenticateWithUsernamePasswordDatabaseError(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
+	db := setupUserDatabase(t, t.Context())
 	// A missing table is a database failure, not a credentials mismatch.
 	if _, err := db.NewDropTable().Model((*database.User)(nil)).Exec(database.Context()); err != nil {
 		t.Fatal(err)
 	}
-	user, err := auth.AuthenticateWithUsernamePassword("admin", "admin")
-	if user != nil || err == nil || errors.Is(err, auth.ErrUnauthorized) {
+	user, err := AuthenticateWithUsernamePassword("admin", "admin")
+	if user != nil || err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("got (%v, %v), want (nil, database error)", user, err)
 	}
 
@@ -124,9 +123,9 @@ func TestAuthenticateWithUsernamePasswordDatabaseError(t *testing.T) {
 		{"empty credentials", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			user, err := auth.AuthenticateWithUsernamePassword(tt.username, tt.password)
-			if user != nil || !errors.Is(err, auth.ErrUnauthorized) {
-				t.Fatalf("got (%v, %v), want (nil, auth.ErrUnauthorized)", user, err)
+			user, err := AuthenticateWithUsernamePassword(tt.username, tt.password)
+			if user != nil || !errors.Is(err, ErrUnauthorized) {
+				t.Fatalf("got (%v, %v), want (nil, ErrUnauthorized)", user, err)
 			}
 		})
 	}
@@ -135,17 +134,17 @@ func TestAuthenticateWithUsernamePasswordDatabaseError(t *testing.T) {
 func TestAuthenticateWithUsernamePasswordCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	setupAuthDatabase(t, ctx)
+	setupUserDatabase(t, ctx)
 	cancel()
 
-	user, err := auth.AuthenticateWithUsernamePassword("admin", "admin")
+	user, err := AuthenticateWithUsernamePassword("admin", "admin")
 	if user != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("got (%v, %v), want (nil, context.Canceled)", user, err)
 	}
 }
 
 func TestAuthenticateWithUserPIDPassword(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
+	db := setupUserDatabase(t, t.Context())
 	users := []database.User{
 		{Username: "admin", Role: "admin"},
 		{Username: "other", Role: "user"},
@@ -176,18 +175,18 @@ func TestAuthenticateWithUserPIDPassword(t *testing.T) {
 	}{
 		{"matching admin", users[0].PID, "admin", nil},
 		{"matching non-admin", users[1].PID, "different-password", nil},
-		{"wrong password", users[0].PID, "wrong", auth.ErrUnauthorized},
-		{"case sensitive password", users[0].PID, "ADMIN", auth.ErrUnauthorized},
-		{"another account's password", users[1].PID, "admin", auth.ErrUnauthorized},
-		{"empty password", users[0].PID, "", auth.ErrUnauthorized},
-		{"invalid hash", users[2].PID, "admin", auth.ErrUnauthorized},
-		{"deleted user", users[3].PID, "admin", auth.ErrUnauthorized},
-		{"missing user", users[3].PID + 100, "admin", auth.ErrUnauthorized},
-		{"zero PID", 0, "admin", auth.ErrUnauthorized},
-		{"negative PID", -1, "admin", auth.ErrUnauthorized},
+		{"wrong password", users[0].PID, "wrong", ErrUnauthorized},
+		{"case sensitive password", users[0].PID, "ADMIN", ErrUnauthorized},
+		{"another account's password", users[1].PID, "admin", ErrUnauthorized},
+		{"empty password", users[0].PID, "", ErrUnauthorized},
+		{"invalid hash", users[2].PID, "admin", ErrUnauthorized},
+		{"deleted user", users[3].PID, "admin", ErrUnauthorized},
+		{"missing user", users[3].PID + 100, "admin", ErrUnauthorized},
+		{"zero PID", 0, "admin", ErrUnauthorized},
+		{"negative PID", -1, "admin", ErrUnauthorized},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := auth.AuthenticateWithUserPIDPassword(tt.pid, tt.password); !errors.Is(err, tt.want) {
+			if err := AuthenticateWithUserPIDPassword(tt.pid, tt.password); !errors.Is(err, tt.want) {
 				t.Fatalf("got %v, want %v", err, tt.want)
 			}
 		})
@@ -195,11 +194,11 @@ func TestAuthenticateWithUserPIDPassword(t *testing.T) {
 }
 
 func TestAuthenticateWithUserPIDPasswordDatabaseError(t *testing.T) {
-	db := setupAuthDatabase(t, t.Context())
+	db := setupUserDatabase(t, t.Context())
 	if _, err := db.NewDropTable().Model((*database.User)(nil)).Exec(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.AuthenticateWithUserPIDPassword(1, "admin"); err == nil || errors.Is(err, auth.ErrUnauthorized) {
+	if err := AuthenticateWithUserPIDPassword(1, "admin"); err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("got %v, want a database error rather than a credentials mismatch", err)
 	}
 }
@@ -207,10 +206,10 @@ func TestAuthenticateWithUserPIDPasswordDatabaseError(t *testing.T) {
 func TestAuthenticateWithUserPIDPasswordCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	setupAuthDatabase(t, ctx)
+	setupUserDatabase(t, ctx)
 	cancel()
 
-	if err := auth.AuthenticateWithUserPIDPassword(1, "admin"); !errors.Is(err, context.Canceled) {
+	if err := AuthenticateWithUserPIDPassword(1, "admin"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }

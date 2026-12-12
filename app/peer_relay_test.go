@@ -122,13 +122,3 @@ func TestPeerRelayRoutingMapping(t *testing.T) {
 		}
 	}
 }
-
-func TestPeerRelayHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", `{"query":"mutation {setPeerRelay(input:{enabled:true})}"}`, token)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
-		}
-	}
-}

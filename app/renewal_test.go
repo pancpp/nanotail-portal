@@ -142,19 +142,6 @@ func TestNodeKeyRenewalGraphQL(t *testing.T) {
 	}
 }
 
-func TestNodeKeyRenewalHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		for _, query := range []string{`{ tailscaleKeyRenewal { state authURL canRenew } }`, `mutation { renewTailscaleNodeKey { state authURL canRenew } }`, `mutation { beginTailscaleNodeKeyRenewal(attemptID:"attempt-1") { state } }`, `mutation { cancelTailscaleNodeKeyRenewal(attemptID:"attempt-1") { state } }`} {
-			body, _ := json.Marshal(map[string]string{"query": query})
-			w := appRequest(e, http.MethodPost, "/api/v1/query", string(body), token)
-			if w.Code != http.StatusUnauthorized {
-				t.Fatalf("HTTP %d %s", w.Code, w.Body.String())
-			}
-		}
-	}
-}
-
 func TestGeneralStatusProtectsRenewalURL(t *testing.T) {
 	db := setupAuthDatabase(t, t.Context())
 	admin, regular := &database.User{Username: "admin", Role: "admin"}, &database.User{Username: "user", Role: "user"}

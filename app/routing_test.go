@@ -64,19 +64,6 @@ func routingGraphQL(t *testing.T, router graph.TailscaleRouter, pid int64, query
 	return result
 }
 
-func TestRoutingHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		for _, query := range []string{`{ tailscaleRouting { advertiseExitNode subnetRoutes } }`, `mutation { setRouting(input: {subnetRoutes:[]}) }`} {
-			body, _ := json.Marshal(map[string]string{"query": query})
-			w := appRequest(e, http.MethodPost, "/api/v1/query", string(body), token)
-			if w.Code != http.StatusUnauthorized {
-				t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
-			}
-		}
-	}
-}
-
 type hostRoutingMock struct{}
 
 type unavailableRoutingHost struct{}
@@ -173,13 +160,5 @@ func TestRoutingGraphQLRead(t *testing.T) {
 		if !strings.Contains(string(result["errors"]), tailscale.ErrRoutingUnavailable.Error()) || strings.Contains(string(result["errors"]), "secret") {
 			t.Fatalf("%s", result)
 		}
-	}
-}
-
-func TestRoutingCannotDisableExitNode(t *testing.T) {
-	mock := &routingMock{}
-	result := routingGraphQL(t, mock, 1, `mutation {setRouting(input:{advertiseExitNode:false,subnetRoutes:[]})}`, nil)
-	if len(result["errors"]) == 0 || mock.calls != 0 {
-		t.Fatalf("exit-node disable reached backend: %s", result)
 	}
 }

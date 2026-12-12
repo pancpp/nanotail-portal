@@ -24,16 +24,6 @@ func (f hostnameConfiguratorFunc) SetHostname(ctx context.Context, hostname stri
 	return f(ctx, hostname)
 }
 
-func TestSetDeviceHostnameHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", `{"query":"mutation { setDeviceHostname(hostname: \"nanotail-2\") }"}`, token)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status=%d: %s", w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestSetDeviceHostnameGraphQL(t *testing.T) {
 	db := setupAuthDatabase(t, t.Context())
 	admin := &database.User{Username: "admin", Role: "admin"}

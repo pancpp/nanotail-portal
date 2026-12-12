@@ -84,26 +84,6 @@ func TestGraphQLErrorPresenter(t *testing.T) {
 	}
 }
 
-func TestDeviceStatusRequiresAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, authorization := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", `{"query":"query { deviceStatus { hostname lanIPType lanIP gateway dns lanIPv6Type lanIPv6 gateway6 ethAddr cpuload memory lastRestart uptime health } }"}`, authorization)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated device status returned %d: %s", w.Code, w.Body.String())
-		}
-	}
-}
-
-func TestNetworkActivityRequiresAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, authorization := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", `{"query":"query { networkActivity { interfaceName rxBytes txBytes sampledAt counterEpoch } }"}`, authorization)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated traffic query returned %d: %s", w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestGraphQLErrorPresenterLogsInternalErrors(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()

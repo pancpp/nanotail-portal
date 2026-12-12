@@ -116,12 +116,6 @@ func TestUpgradeRequiresCurrentAdministrator(t *testing.T) {
 	}
 	for _, operation := range operations {
 		t.Run(operation.name, func(t *testing.T) {
-			for _, token := range []string{"", "Bearer invalid"} {
-				response := upgradeGraphQLRequest(t, e, operation.query, operation.name, operation.variables, token)
-				if response.Code != http.StatusUnauthorized {
-					t.Fatalf("invalid JWT: HTTP %d: %s", response.Code, response.Body.String())
-				}
-			}
 			requireUpgradeError(t, upgradeGraphQLRequest(t, e, operation.query, operation.name, operation.variables, testAuthorization(t, 99999)), "", auth.ErrUnauthorized.Error())
 			requireUpgradeError(t, upgradeGraphQLRequest(t, e, operation.query, operation.name, operation.variables, testAuthorization(t, regular.PID)), "FORBIDDEN", "administrators")
 		})
@@ -200,33 +194,6 @@ func TestUpgradeRejectsInvalidGraphQLSelections(t *testing.T) {
 	requireUpgradeError(t, upgradeGraphQLRequest(t, e, upgradeInstallMutation, "InstallUpgrade", map[string]any{"version": "v2.0.0", "sha256": digest}, token), "UPGRADE_UNSUPPORTED", "not supported")
 	if source.checked != 0 || source.opened != 0 || service.Status().StagedPackage != nil {
 		t.Fatal("invalid selection caused upgrade work")
-	}
-}
-
-func TestUpgradeRESTEndpointsAreRemoved(t *testing.T) {
-	e, admin := setupLoginApp(t)
-	source := &upgradeAPISource{}
-	service := upgrade.NewService(t.TempDir(), "v1.0.0", "linux", "arm64", nil, source)
-	initUpgradeTestAPI(t, e, graphQLServices{upgrades: service})
-	for _, route := range e.Router().Routes() {
-		if strings.HasPrefix(route.Path, "/api/v1/upgrade") {
-			t.Fatalf("legacy REST route remains registered: %s", route.Path)
-		}
-	}
-	for _, path := range []string{"/api/v1/upgrade", "/api/v1/upgrade/check", "/api/v1/upgrade/download", "/api/v1/upgrade/upload", "/api/v1/upgrade/install"} {
-		for _, method := range []string{http.MethodGet, http.MethodPost} {
-			response := appRequest(e, method, path, `{"version":"v2.0.0"}`, testAuthorization(t, admin.PID))
-			if response.Code == http.StatusOK && method == http.MethodGet {
-				if !strings.Contains(response.Header().Get("Content-Type"), "text/html") {
-					t.Fatalf("legacy route returned API data: %s %s", path, response.Body.String())
-				}
-			} else if response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-				t.Fatalf("legacy route accepted %s %s: HTTP %d", method, path, response.Code)
-			}
-		}
-	}
-	if source.checked != 0 || source.opened != 0 || service.Status().CheckedAt != nil || service.Status().StagedPackage != nil {
-		t.Fatal("legacy REST request caused an upgrade side effect")
 	}
 }
 

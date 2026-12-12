@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,30 @@ import (
 	"github.com/pancpp/nanotail-portal/auth"
 	"github.com/pancpp/nanotail-portal/database"
 	"github.com/pancpp/nanotail-portal/webui"
+	"github.com/uptrace/bun"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// The database package owns a global connection, so these tests run serially.
+func setupAuthDatabase(t *testing.T, ctx context.Context) *bun.DB {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("NANOTAIL_DATA_DIR", dir)
+	if err := database.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := database.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	db := database.DB()
+	if _, err := db.NewCreateTable().Model((*database.User)(nil)).Exec(database.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
 
 func newTestApp(t *testing.T) *echo.Echo {
 	t.Helper()

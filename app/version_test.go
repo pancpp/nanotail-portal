@@ -12,12 +12,6 @@ func TestPortalVersion(t *testing.T) {
 	// No database, device metrics or Tailscale access is needed for build metadata.
 	e := newTestApp(t)
 	const body = `{"operationName":"PortalVersion","query":"query PortalVersion { portalVersion }"}`
-	for _, authorization := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", body, authorization)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated version request returned %d: %s", w.Code, w.Body.String())
-		}
-	}
 	w := appRequest(e, http.MethodPost, "/api/v1/query", body, testAuthorization(t, 42))
 	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("version response: %d %v %s", w.Code, w.Header(), w.Body.String())

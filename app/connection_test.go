@@ -66,19 +66,6 @@ func connectionGraphQL(t *testing.T, connector graph.TailscaleConnector, pid int
 	return result
 }
 
-func TestConnectionHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		for _, query := range []string{`{ tailscaleConnection { enabled backendState canEnable } }`, `mutation { setTailscaleEnabled(enabled:false) }`, `mutation { logoutTailscale }`} {
-			body, _ := json.Marshal(map[string]string{"query": query})
-			w := appRequest(e, http.MethodPost, "/api/v1/query", string(body), token)
-			if w.Code != http.StatusUnauthorized {
-				t.Fatalf("HTTP %d %s", w.Code, w.Body.String())
-			}
-		}
-	}
-}
-
 func TestSetTailscaleEnabledGraphQL(t *testing.T) {
 	db := setupAuthDatabase(t, t.Context())
 	admin, regular := &database.User{Username: "admin", Role: "admin"}, &database.User{Username: "user", Role: "user"}

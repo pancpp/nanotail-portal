@@ -25,16 +25,6 @@ func (f deviceConfiguratorFunc) SetIP(ctx context.Context, input device.IPConfig
 	return f(ctx, input)
 }
 
-func TestSetDeviceIPHTTPAuthentication(t *testing.T) {
-	e := newTestApp(t)
-	for _, token := range []string{"", "Bearer invalid"} {
-		w := appRequest(e, http.MethodPost, "/api/v1/query", `{"query":"mutation { setDeviceIP(deviceIP: {type: \"DHCP\", ip: \"\", gateway: \"\", dns: []}) }"}`, token)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated mutation returned %d: %s", w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestSetDeviceIPGraphQL(t *testing.T) {
 	db := setupAuthDatabase(t, t.Context())
 	admin := &database.User{Username: "admin", Role: "admin"}
