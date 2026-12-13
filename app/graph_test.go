@@ -34,7 +34,9 @@ func TestGraphQLErrorPresenter(t *testing.T) {
 		tailscale.ErrPeerRelayIdentity, tailscale.ErrPeerRelayPolicy, tailscale.ErrPeerRelayPolicyConflict,
 		graph.ErrConnectionAdmin, tailscale.ErrConnectionUnavailable, tailscale.ErrConnectionLogin, tailscale.ErrConnectionApply, tailscale.ErrLogoutApply,
 		graph.ErrKeyRenewalAdmin, tailscale.ErrKeyRenewalUnavailable, tailscale.ErrKeyRenewalUnconfigured, tailscale.ErrKeyRenewalStart, tailscale.ErrKeyRenewalDisabled,
-		tailscale.ErrKeyRenewalURL, tailscale.ErrKeyRenewalChanged, tailscale.ErrKeyRenewalStarted} {
+		tailscale.ErrKeyRenewalURL, tailscale.ErrKeyRenewalChanged, tailscale.ErrKeyRenewalStarted,
+		graph.ErrTailscaleUpdateAdmin, tailscale.ErrUpdateUnavailable, tailscale.ErrUpdateCheck, tailscale.ErrUpdateVersion,
+		tailscale.ErrUpdateRunning, tailscale.ErrUpdateStart} {
 		wrapped := &gqlerror.Error{Err: fmt.Errorf("resolver: %w", expected), Message: expected.Error()}
 		for _, err := range []error{expected, fmt.Errorf("resolver: %w", expected), wrapped, fmt.Errorf("execution: %w", wrapped)} {
 			got := presentGraphQLError(ctx, err)

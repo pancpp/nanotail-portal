@@ -251,6 +251,33 @@ type TailscaleKeyRenewal {
   canRenew: Boolean!
 }
 
+enum TailscaleUpdateState {
+  "No update has run since boot, or the last one was stopped."
+  IDLE
+  UPDATING
+  SUCCEEDED
+  FAILED
+}
+
+"This device's Tailscale client version and update state."
+type TailscaleClientUpdate {
+  currentVersion: String!
+  "Latest version from the last check, or from the control server's hint. Null if unknown."
+  latestVersion: String
+  updateAvailable: Boolean!
+  "Whether the control server flags the available update as an urgent security fix."
+  urgentSecurityUpdate: Boolean!
+  "Time of the last successful check since the portal started. Null if none."
+  checkedAt: Time
+  "Whether tailscaled applies updates automatically."
+  autoUpdate: Boolean!
+  state: TailscaleUpdateState!
+  "Version the last update installs. Null if no update is tracked."
+  targetVersion: String
+  startedAt: Time
+  finishedAt: Time
+}
+
 type UpgradeRelease {
   version: String!
   notes: String!
@@ -307,6 +334,8 @@ type Query {
   tailscaleRouting: TailscaleRouting!
   tailscaleConnection: TailscaleConnection!
   tailscaleKeyRenewal: TailscaleKeyRenewal!
+  "Installed Tailscale version and update state. Does not contact the network."
+  tailscaleClientUpdate: TailscaleClientUpdate!
 }
 
 input ChangePassword {
@@ -359,4 +388,8 @@ type Mutation {
   beginTailscaleNodeKeyRenewal(attemptID: String!): TailscaleKeyRenewal!
   "Admin only: cancel a prepared attempt without touching Tailscale. Rejects stale IDs and attempts whose sign-in has begun."
   cancelTailscaleNodeKeyRenewal(attemptID: String!): TailscaleKeyRenewal!
+  "Admin only: ask Tailscale's package server for the latest client version."
+  checkTailscaleUpdate: TailscaleClientUpdate!
+  "Admin only: install the latest checked version. Restarts tailscaled, briefly interrupting the tailnet and this device's exit node."
+  updateTailscale(version: String!): TailscaleClientUpdate!
 }

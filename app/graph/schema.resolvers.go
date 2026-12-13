@@ -93,6 +93,16 @@ func (r *mutationResolver) CancelTailscaleNodeKeyRenewal(ctx context.Context, at
 	return r.cancelTailscaleNodeKeyRenewal(ctx, attemptID)
 }
 
+// CheckTailscaleUpdate is the resolver for the checkTailscaleUpdate field.
+func (r *mutationResolver) CheckTailscaleUpdate(ctx context.Context) (*model.TailscaleClientUpdate, error) {
+	return r.checkTailscaleUpdate(ctx)
+}
+
+// UpdateTailscale is the resolver for the updateTailscale field.
+func (r *mutationResolver) UpdateTailscale(ctx context.Context, version string) (*model.TailscaleClientUpdate, error) {
+	return r.updateTailscale(ctx, version)
+}
+
 // PortalVersion is the resolver for the portalVersion field.
 func (r *queryResolver) PortalVersion(ctx context.Context) (string, error) {
 	version, _, _, _ := conf.GetVersion()
@@ -142,6 +152,11 @@ func (r *queryResolver) TailscaleConnection(ctx context.Context) (*model.Tailsca
 // TailscaleKeyRenewal is the resolver for the tailscaleKeyRenewal field.
 func (r *queryResolver) TailscaleKeyRenewal(ctx context.Context) (*model.TailscaleKeyRenewal, error) {
 	return r.tailscaleKeyRenewal(ctx)
+}
+
+// TailscaleClientUpdate is the resolver for the tailscaleClientUpdate field.
+func (r *queryResolver) TailscaleClientUpdate(ctx context.Context) (*model.TailscaleClientUpdate, error) {
+	return r.tailscaleClientUpdate(ctx)
 }
 
 // LatencyMs is the resolver for the latencyMs field.

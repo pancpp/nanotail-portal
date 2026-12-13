@@ -27,6 +27,9 @@ type fakeTailscale struct {
 	mu       sync.Mutex
 	status   map[string]any
 	prefs    map[string]any
+	version  string // installed version
+	upstream string // latest version on the track
+	unit     string // "systemctl show" output for the update unit
 	fail     map[string]error
 	commands [][]string
 	writes   [][]string
@@ -37,9 +40,12 @@ type fakeTailscale struct {
 func useFakeTailscale(t *testing.T) *fakeTailscale {
 	t.Helper()
 	fake := &fakeTailscale{
-		status: runningStatus(),
-		prefs:  map[string]any{"WantRunning": true, "AdvertiseRoutes": []string{"0.0.0.0/0", "::/0"}},
-		fail:   map[string]error{},
+		status:   runningStatus(),
+		prefs:    map[string]any{"WantRunning": true, "AdvertiseRoutes": []string{"0.0.0.0/0", "::/0"}},
+		version:  "1.102.4",
+		upstream: "1.106.5",
+		unit:     "LoadState=not-found\nActiveState=inactive\nSubState=dead\nResult=success\n",
+		fail:     map[string]error{},
 	}
 	tailscale.Init(tailscale.Options{Runner: fake})
 	return fake
@@ -51,10 +57,13 @@ func runningStatus() map[string]any {
 	}}
 }
 
-// commandName is "status", "prefs", "login" (interactive sign-in), or the
-// subcommand itself, such as "up", "down", "logout" or "set".
-func commandName(args []string) string {
+// commandName is "status", "prefs", "login" (interactive sign-in), "version",
+// the subcommand itself, such as "up", "down", "logout" or "set", or for the
+// update unit "systemctl" and "systemd-run".
+func commandName(binary string, args []string) string {
 	switch {
+	case binary == "systemctl" || binary == "systemd-run":
+		return binary
 	case len(args) >= 2 && args[0] == "debug" && args[1] == "prefs":
 		return "prefs"
 	case args[0] == "debug":
@@ -64,18 +73,30 @@ func commandName(args []string) string {
 	}
 }
 
-func (f *fakeTailscale) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+func (f *fakeTailscale) Run(_ context.Context, binary string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commands = append(f.commands, args)
-	name := commandName(args)
-	if name != "status" && name != "prefs" {
+	name := commandName(binary, args)
+	if !slices.Contains([]string{"status", "prefs", "version", "systemctl"}, name) {
 		f.writes = append(f.writes, args)
 	}
 	if err := f.fail[name]; err != nil {
 		return nil, err
 	}
 	switch name {
+	case "systemctl":
+		if args[0] == "show" {
+			return []byte(f.unit), nil
+		}
+	case "systemd-run":
+		f.unit = "LoadState=loaded\nActiveState=active\nSubState=running\nResult=success\nDescription=Tailscale update to " + f.upstream + "\n"
+	case "version":
+		upstream := ""
+		if slices.Contains(args, "--upstream") {
+			upstream = f.upstream
+		}
+		return json.Marshal(map[string]string{"short": f.version, "upstream": upstream})
 	case "status":
 		return json.Marshal(f.status)
 	case "prefs":

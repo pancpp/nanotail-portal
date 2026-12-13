@@ -132,6 +132,25 @@ type TailscaleClient struct {
 	UpdateTime      time.Time `json:"updateTime"`
 }
 
+// This device's Tailscale client version and update state.
+type TailscaleClientUpdate struct {
+	CurrentVersion string `json:"currentVersion"`
+	// Latest version from the last check, or from the control server's hint. Null if unknown.
+	LatestVersion   *string `json:"latestVersion,omitempty"`
+	UpdateAvailable bool    `json:"updateAvailable"`
+	// Whether the control server flags the available update as an urgent security fix.
+	UrgentSecurityUpdate bool `json:"urgentSecurityUpdate"`
+	// Time of the last successful check since the portal started. Null if none.
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	// Whether tailscaled applies updates automatically.
+	AutoUpdate bool                 `json:"autoUpdate"`
+	State      TailscaleUpdateState `json:"state"`
+	// Version the last update installs. Null if no update is tracked.
+	TargetVersion *string    `json:"targetVersion,omitempty"`
+	StartedAt     *time.Time `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+}
+
 type TailscaleClientVersion struct {
 	RunningLatest        bool   `json:"runningLatest"`
 	LatestVersion        string `json:"latestVersion"`
@@ -335,6 +354,66 @@ func (e *KeyRenewalState) UnmarshalJSON(b []byte) error {
 }
 
 func (e KeyRenewalState) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type TailscaleUpdateState string
+
+const (
+	// No update has run since boot, or the last one was stopped.
+	TailscaleUpdateStateIdle      TailscaleUpdateState = "IDLE"
+	TailscaleUpdateStateUpdating  TailscaleUpdateState = "UPDATING"
+	TailscaleUpdateStateSucceeded TailscaleUpdateState = "SUCCEEDED"
+	TailscaleUpdateStateFailed    TailscaleUpdateState = "FAILED"
+)
+
+var AllTailscaleUpdateState = []TailscaleUpdateState{
+	TailscaleUpdateStateIdle,
+	TailscaleUpdateStateUpdating,
+	TailscaleUpdateStateSucceeded,
+	TailscaleUpdateStateFailed,
+}
+
+func (e TailscaleUpdateState) IsValid() bool {
+	switch e {
+	case TailscaleUpdateStateIdle, TailscaleUpdateStateUpdating, TailscaleUpdateStateSucceeded, TailscaleUpdateStateFailed:
+		return true
+	}
+	return false
+}
+
+func (e TailscaleUpdateState) String() string {
+	return string(e)
+}
+
+func (e *TailscaleUpdateState) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = TailscaleUpdateState(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid TailscaleUpdateState", str)
+	}
+	return nil
+}
+
+func (e TailscaleUpdateState) MarshalGQL(w io.Writer) {
+	_, _ = fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *TailscaleUpdateState) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e TailscaleUpdateState) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

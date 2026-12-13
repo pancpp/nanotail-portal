@@ -201,8 +201,8 @@ The WebUI shows live connection, peer, node-key, device, routing, and VPN traffi
 data through GraphQL. It also manages OAuth credentials, LAN IPv4 settings, and
 this device’s exit-node and subnet-route advertisements. **Network** contains LAN IPv4 settings and
 the tailnet connection control; **Access control** contains exit-node
-and subnet-route advertisements. **Settings** contains OAuth client credentials, Change password, and
-software upgrades.
+and subnet-route advertisements. **Settings** contains OAuth client credentials, Change password,
+portal software upgrades, and [Tailscale client updates](#tailscale-client-updates).
 
 ### Tailnet connection
 
@@ -227,6 +227,40 @@ fresh read before another attempt; mutations are never retried automatically.
 
 Network has no standalone Tailscale logout button. A
 [factory reset](#factory-reset) logs out of Tailscale as part of the full reset.
+
+### Tailscale client updates
+
+**Settings → Tailscale client** shows the installed Tailscale version and whether
+Tailscale's own automatic updates are on (`AutoUpdate.Apply` in `tailscale debug
+prefs`). The Overview's Tailscale status card shows the version too, with an
+**Update available** link to Settings when a newer version is known.
+
+The authenticated `tailscaleClientUpdate` query is readable by every signed-in
+user and never contacts the network. It reads the installed version from
+`tailscale version --json`. The latest version comes from the last check, or
+else from the control server's `ClientVersion` hint in `tailscale status --json`,
+which also flags urgent security updates. Check results are kept in memory
+until the portal restarts.
+
+Administrators can use:
+
+- `checkTailscaleUpdate` runs `tailscale version --json --upstream`, which asks
+  Tailscale's package server for the latest version on the installed track
+  (allowing 30 seconds).
+- `updateTailscale(version)` accepts only the latest known version, and only if
+  it is newer than the installed one. It runs `tailscale update --yes
+  --version=<version>` with `systemd-run` as the transient unit
+  `nanotail-tailscale-update.service`, so a portal restart cannot interrupt apt.
+  The portal must run as root.
+
+The update restarts `tailscaled`. Tailnet connections, including devices using
+this exit node and a portal page opened over Tailscale, are interrupted briefly;
+the WebUI asks for confirmation and keeps polling until it reconnects. The
+result is read back from systemd (`UPDATING`, `SUCCEEDED` or `FAILED`), so it
+survives portal restarts until the device reboots. Inspect a failed update with
+`journalctl -u nanotail-tailscale-update`. Updates require a package-managed
+installation that `tailscale update` supports, such as Tailscale's apt
+repository on Debian and Ubuntu.
 
 ### Exit node and subnet router
 

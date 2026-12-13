@@ -92,7 +92,10 @@ func presentGraphQLError(ctx context.Context, err error) *gqlerror.Error {
 		errors.Is(err, tailscale.ErrKeyRenewalUnconfigured) || errors.Is(err, tailscale.ErrKeyRenewalStart) ||
 		errors.Is(err, tailscale.ErrKeyRenewalDisabled) ||
 		errors.Is(err, tailscale.ErrKeyRenewalURL) || errors.Is(err, tailscale.ErrKeyRenewalChanged) ||
-		errors.Is(err, tailscale.ErrKeyRenewalStarted) {
+		errors.Is(err, tailscale.ErrKeyRenewalStarted) ||
+		errors.Is(err, graph.ErrTailscaleUpdateAdmin) || errors.Is(err, tailscale.ErrUpdateUnavailable) ||
+		errors.Is(err, tailscale.ErrUpdateCheck) || errors.Is(err, tailscale.ErrUpdateVersion) ||
+		errors.Is(err, tailscale.ErrUpdateRunning) || errors.Is(err, tailscale.ErrUpdateStart) {
 		return presented
 	}
 	switch presented.Extensions["code"] {

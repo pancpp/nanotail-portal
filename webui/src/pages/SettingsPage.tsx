@@ -2,6 +2,7 @@ import { useI18n } from '../i18n'
 import ChangePasswordForm from '../components/ChangePasswordForm'
 import TailscaleCredentialForm from '../components/TailscaleCredentialForm'
 import UpgradeSettingsCard from '../components/UpgradeSettingsCard'
+import TailscaleUpdateCard from '../components/TailscaleUpdateCard'
 import { useTailscale } from '../tailscale'
 
 export default function SettingsPage() {
@@ -12,7 +13,7 @@ export default function SettingsPage() {
       <section className="page-heading">
         <div>
           <h1>{t("Settings")}</h1>
-          <p>{t("Manage Tailscale OAuth credentials, your portal account, and software upgrades.")}</p>
+          <p>{t("Manage Tailscale OAuth credentials, your portal account, and software upgrades for the portal and Tailscale.")}</p>
         </div>
       </section>
       <section className="panel credential-settings" aria-labelledby="credential-heading">
@@ -24,6 +25,7 @@ export default function SettingsPage() {
           <TailscaleCredentialForm />}
       </section>
       <ChangePasswordForm />
+      <TailscaleUpdateCard />
       <UpgradeSettingsCard />
     </>
   )

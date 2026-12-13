@@ -20,6 +20,7 @@ import NodeKeyRenewalDialog from '../components/NodeKeyRenewalDialog'
 import TailscaleSetupPrompt from '../components/TailscaleSetupPrompt'
 import PeerConnection from '../components/PeerConnection'
 import PeerRelayCard from '../components/PeerRelayCard'
+import TailscaleVersion from '../components/TailscaleVersion'
 
 export default function OverviewPage() {
   const { t, locale } = useI18n()
@@ -73,6 +74,7 @@ export default function OverviewPage() {
               <span>{t("Tailscale status")}</span>
               <strong>{connected ? t("Connected to your tailnet") : t(label)}</strong>
               <p>{!statusError && status?.currentTailnet?.name ? status.currentTailnet.name : t("No active tailnet connection")}</p>
+              <TailscaleVersion />
               {needsSignIn && <button type="button" className="status-card__configure tailscale-signin" onClick={() => openDialog('signin')}><T message="Sign in to Tailscale {0}" values={{ 0: <ChevronRight size={15} /> }} /></button>}
             </div>
             <div className="status-card__footer">

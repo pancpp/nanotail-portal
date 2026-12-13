@@ -62,6 +62,7 @@ type ComplexityRoot struct {
 		CancelTailscaleNodeKeyRenewal func(childComplexity int, attemptID string) int
 		ChangePassword                func(childComplexity int, passwords model.ChangePassword) int
 		CheckForUpdates               func(childComplexity int) int
+		CheckTailscaleUpdate          func(childComplexity int) int
 		ClearTailscaleCredential      func(childComplexity int) int
 		DownloadUpgrade               func(childComplexity int, version string) int
 		InstallUpgrade                func(childComplexity int, version string, sha256 string) int
@@ -73,6 +74,7 @@ type ComplexityRoot struct {
 		SetRouting                    func(childComplexity int, input model.RoutingInput) int
 		SetTailscaleCredential        func(childComplexity int, credential model.TailscaleCredential) int
 		SetTailscaleEnabled           func(childComplexity int, enabled bool) int
+		UpdateTailscale               func(childComplexity int, version string) int
 	}
 
 	NetworkActivity struct {
@@ -113,6 +115,7 @@ type ComplexityRoot struct {
 		NetworkActivityHistory func(childComplexity int) int
 		PortalVersion          func(childComplexity int) int
 		TailscaleClient        func(childComplexity int) int
+		TailscaleClientUpdate  func(childComplexity int) int
 		TailscaleConnection    func(childComplexity int) int
 		TailscaleKeyRenewal    func(childComplexity int) int
 		TailscaleRouting       func(childComplexity int) int
@@ -133,6 +136,19 @@ type ComplexityRoot struct {
 		HasClientSecret func(childComplexity int) int
 		ID              func(childComplexity int) int
 		UpdateTime      func(childComplexity int) int
+	}
+
+	TailscaleClientUpdate struct {
+		AutoUpdate           func(childComplexity int) int
+		CheckedAt            func(childComplexity int) int
+		CurrentVersion       func(childComplexity int) int
+		FinishedAt           func(childComplexity int) int
+		LatestVersion        func(childComplexity int) int
+		StartedAt            func(childComplexity int) int
+		State                func(childComplexity int) int
+		TargetVersion        func(childComplexity int) int
+		UpdateAvailable      func(childComplexity int) int
+		UrgentSecurityUpdate func(childComplexity int) int
 	}
 
 	TailscaleClientVersion struct {
@@ -313,6 +329,8 @@ type MutationResolver interface {
 	RenewTailscaleNodeKey(ctx context.Context) (*model.TailscaleKeyRenewal, error)
 	BeginTailscaleNodeKeyRenewal(ctx context.Context, attemptID string) (*model.TailscaleKeyRenewal, error)
 	CancelTailscaleNodeKeyRenewal(ctx context.Context, attemptID string) (*model.TailscaleKeyRenewal, error)
+	CheckTailscaleUpdate(ctx context.Context) (*model.TailscaleClientUpdate, error)
+	UpdateTailscale(ctx context.Context, version string) (*model.TailscaleClientUpdate, error)
 }
 type QueryResolver interface {
 	UpgradeStatus(ctx context.Context) (*upgrade.Status, error)
@@ -326,6 +344,7 @@ type QueryResolver interface {
 	TailscaleRouting(ctx context.Context) (*model.TailscaleRouting, error)
 	TailscaleConnection(ctx context.Context) (*model.TailscaleConnection, error)
 	TailscaleKeyRenewal(ctx context.Context) (*model.TailscaleKeyRenewal, error)
+	TailscaleClientUpdate(ctx context.Context) (*model.TailscaleClientUpdate, error)
 }
 type TailscalePeerResolver interface {
 	LatencyMs(ctx context.Context, obj *model.TailscalePeer) (*float64, error)
@@ -473,6 +492,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CheckForUpdates(childComplexity), true
+	case "Mutation.checkTailscaleUpdate":
+		if e.ComplexityRoot.Mutation.CheckTailscaleUpdate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Mutation.CheckTailscaleUpdate(childComplexity), true
 	case "Mutation.clearTailscaleCredential":
 		if e.ComplexityRoot.Mutation.ClearTailscaleCredential == nil {
 			break
@@ -579,6 +604,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.SetTailscaleEnabled(childComplexity, args["enabled"].(bool)), true
+	case "Mutation.updateTailscale":
+		if e.ComplexityRoot.Mutation.UpdateTailscale == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_updateTailscale_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.UpdateTailscale(childComplexity, args["version"].(string)), true
 
 	case "NetworkActivity.counterEpoch":
 		if e.ComplexityRoot.NetworkActivity.CounterEpoch == nil {
@@ -735,6 +771,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.TailscaleClient(childComplexity), true
+	case "Query.tailscaleClientUpdate":
+		if e.ComplexityRoot.Query.TailscaleClientUpdate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.TailscaleClientUpdate(childComplexity), true
 	case "Query.tailscaleConnection":
 		if e.ComplexityRoot.Query.TailscaleConnection == nil {
 			break
@@ -821,6 +863,67 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.TailscaleClient.UpdateTime(childComplexity), true
+
+	case "TailscaleClientUpdate.autoUpdate":
+		if e.ComplexityRoot.TailscaleClientUpdate.AutoUpdate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.AutoUpdate(childComplexity), true
+	case "TailscaleClientUpdate.checkedAt":
+		if e.ComplexityRoot.TailscaleClientUpdate.CheckedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.CheckedAt(childComplexity), true
+	case "TailscaleClientUpdate.currentVersion":
+		if e.ComplexityRoot.TailscaleClientUpdate.CurrentVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.CurrentVersion(childComplexity), true
+	case "TailscaleClientUpdate.finishedAt":
+		if e.ComplexityRoot.TailscaleClientUpdate.FinishedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.FinishedAt(childComplexity), true
+	case "TailscaleClientUpdate.latestVersion":
+		if e.ComplexityRoot.TailscaleClientUpdate.LatestVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.LatestVersion(childComplexity), true
+	case "TailscaleClientUpdate.startedAt":
+		if e.ComplexityRoot.TailscaleClientUpdate.StartedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.StartedAt(childComplexity), true
+	case "TailscaleClientUpdate.state":
+		if e.ComplexityRoot.TailscaleClientUpdate.State == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.State(childComplexity), true
+	case "TailscaleClientUpdate.targetVersion":
+		if e.ComplexityRoot.TailscaleClientUpdate.TargetVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.TargetVersion(childComplexity), true
+	case "TailscaleClientUpdate.updateAvailable":
+		if e.ComplexityRoot.TailscaleClientUpdate.UpdateAvailable == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.UpdateAvailable(childComplexity), true
+	case "TailscaleClientUpdate.urgentSecurityUpdate":
+		if e.ComplexityRoot.TailscaleClientUpdate.UrgentSecurityUpdate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TailscaleClientUpdate.UrgentSecurityUpdate(childComplexity), true
 
 	case "TailscaleClientVersion.latestVersion":
 		if e.ComplexityRoot.TailscaleClientVersion.LatestVersion == nil {
@@ -1759,6 +1862,32 @@ func (ec *executionContext) childFields_TailscaleClient(ctx context.Context, fie
 	return nil, fmt.Errorf("no field named %q was found under type TailscaleClient", field.Name)
 }
 
+func (ec *executionContext) childFields_TailscaleClientUpdate(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "currentVersion":
+		return ec.fieldContext_TailscaleClientUpdate_currentVersion(ctx, field)
+	case "latestVersion":
+		return ec.fieldContext_TailscaleClientUpdate_latestVersion(ctx, field)
+	case "updateAvailable":
+		return ec.fieldContext_TailscaleClientUpdate_updateAvailable(ctx, field)
+	case "urgentSecurityUpdate":
+		return ec.fieldContext_TailscaleClientUpdate_urgentSecurityUpdate(ctx, field)
+	case "checkedAt":
+		return ec.fieldContext_TailscaleClientUpdate_checkedAt(ctx, field)
+	case "autoUpdate":
+		return ec.fieldContext_TailscaleClientUpdate_autoUpdate(ctx, field)
+	case "state":
+		return ec.fieldContext_TailscaleClientUpdate_state(ctx, field)
+	case "targetVersion":
+		return ec.fieldContext_TailscaleClientUpdate_targetVersion(ctx, field)
+	case "startedAt":
+		return ec.fieldContext_TailscaleClientUpdate_startedAt(ctx, field)
+	case "finishedAt":
+		return ec.fieldContext_TailscaleClientUpdate_finishedAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type TailscaleClientUpdate", field.Name)
+}
+
 func (ec *executionContext) childFields_TailscaleClientVersion(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "runningLatest":
@@ -2334,6 +2463,20 @@ func (ec *executionContext) field_Mutation_setTailscaleEnabled_args(ctx context.
 		return nil, err
 	}
 	args["enabled"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_updateTailscale_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "version",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["version"] = arg0
 	return args, nil
 }
 
@@ -3327,6 +3470,82 @@ func (ec *executionContext) fieldContext_Mutation_cancelTailscaleNodeKeyRenewal(
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_checkTailscaleUpdate(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_checkTailscaleUpdate(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Mutation().CheckTailscaleUpdate(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.TailscaleClientUpdate) graphql.Marshaler {
+			return ec.marshalNTailscaleClientUpdate2ᚖgithubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleClientUpdate(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_checkTailscaleUpdate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TailscaleClientUpdate(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_updateTailscale(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_updateTailscale(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().UpdateTailscale(ctx, fc.Args["version"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.TailscaleClientUpdate) graphql.Marshaler {
+			return ec.marshalNTailscaleClientUpdate2ᚖgithubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleClientUpdate(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_updateTailscale(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TailscaleClientUpdate(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_updateTailscale_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _NetworkActivity_interfaceName(ctx context.Context, field graphql.CollectedField, obj *model.NetworkActivity) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -4148,6 +4367,38 @@ func (ec *executionContext) fieldContext_Query_tailscaleKeyRenewal(_ context.Con
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_tailscaleClientUpdate(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_tailscaleClientUpdate(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().TailscaleClientUpdate(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.TailscaleClientUpdate) graphql.Marshaler {
+			return ec.marshalNTailscaleClientUpdate2ᚖgithubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleClientUpdate(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_tailscaleClientUpdate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TailscaleClientUpdate(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query___type(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -4406,6 +4657,236 @@ func (ec *executionContext) _TailscaleClient_updateTime(ctx context.Context, fie
 }
 func (ec *executionContext) fieldContext_TailscaleClient_updateTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("TailscaleClient", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_currentVersion(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_currentVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CurrentVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_currentVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_latestVersion(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_latestVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LatestVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_latestVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_updateAvailable(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_updateAvailable(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UpdateAvailable, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_updateAvailable(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_urgentSecurityUpdate(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_urgentSecurityUpdate(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UrgentSecurityUpdate, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_urgentSecurityUpdate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_checkedAt(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_checkedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CheckedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_checkedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_autoUpdate(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_autoUpdate(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AutoUpdate, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_autoUpdate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_state(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_state(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.State, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v model.TailscaleUpdateState) graphql.Marshaler {
+			return ec.marshalNTailscaleUpdateState2githubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleUpdateState(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_state(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type TailscaleUpdateState does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_targetVersion(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_targetVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TargetVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_targetVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_startedAt(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_startedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StartedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_startedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _TailscaleClientUpdate_finishedAt(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientUpdate) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TailscaleClientUpdate_finishedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FinishedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TailscaleClientUpdate_finishedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TailscaleClientUpdate", field, false, false, errors.New("field of type Time does not have child fields"))
 }
 
 func (ec *executionContext) _TailscaleClientVersion_runningLatest(ctx context.Context, field graphql.CollectedField, obj *model.TailscaleClientVersion) (ret graphql.Marshaler) {
@@ -8625,6 +9106,20 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "checkTailscaleUpdate":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_checkTailscaleUpdate(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "updateTailscale":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_updateTailscale(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -9140,6 +9635,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "tailscaleClientUpdate":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_tailscaleClientUpdate(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "__type":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Query___type(ctx, field)
@@ -9258,6 +9775,89 @@ func (ec *executionContext) _TailscaleClient(ctx context.Context, sel ast.Select
 		case "updateTime":
 			out.Values[i] = ec._TailscaleClient_updateTime(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferLabelToView), math.MaxInt32)))
+
+	ec.ProcessDeferredGroup(graphql.DeferredGroup{
+		Defers:   deferLabelToView,
+		Path:     graphql.GetPath(ctx),
+		FieldSet: deferredFieldSet,
+		Context:  ctx,
+	})
+
+	return out
+}
+
+var tailscaleClientUpdateImplementors = []string{"TailscaleClientUpdate"}
+
+func (ec *executionContext) _TailscaleClientUpdate(ctx context.Context, sel ast.SelectionSet, obj *model.TailscaleClientUpdate) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, tailscaleClientUpdateImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferredFieldSet := graphql.NewFieldSet(nil)
+	deferLabelToView := make(map[string]*graphql.FieldSetView)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TailscaleClientUpdate")
+		case "currentVersion":
+			out.Values[i] = ec._TailscaleClientUpdate_currentVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "latestVersion":
+			out.Values[i] = ec._TailscaleClientUpdate_latestVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "updateAvailable":
+			out.Values[i] = ec._TailscaleClientUpdate_updateAvailable(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "urgentSecurityUpdate":
+			out.Values[i] = ec._TailscaleClientUpdate_urgentSecurityUpdate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "checkedAt":
+			out.Values[i] = ec._TailscaleClientUpdate_checkedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "autoUpdate":
+			out.Values[i] = ec._TailscaleClientUpdate_autoUpdate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "state":
+			out.Values[i] = ec._TailscaleClientUpdate_state(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "targetVersion":
+			out.Values[i] = ec._TailscaleClientUpdate_targetVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "startedAt":
+			out.Values[i] = ec._TailscaleClientUpdate_startedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "finishedAt":
+			out.Values[i] = ec._TailscaleClientUpdate_finishedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
 		default:
@@ -10959,6 +11559,16 @@ func (ec *executionContext) marshalNString2ᚕstringᚄ(ctx context.Context, sel
 	return ret
 }
 
+func (ec *executionContext) marshalNTailscaleClientUpdate2ᚖgithubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleClientUpdate(ctx context.Context, sel ast.SelectionSet, v *model.TailscaleClientUpdate) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TailscaleClientUpdate(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNTailscaleConnection2ᚖgithubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleConnection(ctx context.Context, sel ast.SelectionSet, v *model.TailscaleConnection) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
@@ -11038,6 +11648,16 @@ func (ec *executionContext) marshalNTailscaleStatus2ᚖgithubᚗcomᚋpancppᚋn
 		return graphql.Null
 	}
 	return ec._TailscaleStatus(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNTailscaleUpdateState2githubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleUpdateState(ctx context.Context, v any) (model.TailscaleUpdateState, error) {
+	var res model.TailscaleUpdateState
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNTailscaleUpdateState2githubᚗcomᚋpancppᚋnanotailᚑportalᚋappᚋgraphᚋmodelᚐTailscaleUpdateState(ctx context.Context, sel ast.SelectionSet, v model.TailscaleUpdateState) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) unmarshalNTime2timeᚐTime(ctx context.Context, v any) (time.Time, error) {

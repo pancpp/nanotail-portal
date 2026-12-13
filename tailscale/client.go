@@ -82,6 +82,9 @@ func Init(opts Options) {
 	}
 	gMutations, gPings = make(chan struct{}, 1), make(chan struct{}, 4)
 	gKeyRenewal = nil
+	gUpdateMu.Lock()
+	gUpdateLatest, gUpdateCheckedAt = "", nil
+	gUpdateMu.Unlock()
 	gSubnetDefaults, gDetectSubnets = opts.SubnetDefaults, opts.DetectSubnets
 	gAPI, gApproval = nil, nil
 	if opts.LoadOAuth != nil {
@@ -286,7 +289,9 @@ type Config struct {
 	AdvertiseExitNode      bool
 	SNATEnabled            bool
 	RelayServerPort        *uint16
-	exitRoutes             []string
+	// AutoUpdate reports whether tailscaled applies updates automatically.
+	AutoUpdate bool
+	exitRoutes []string
 }
 
 func GetConfig(ctx context.Context) (Config, error) {
@@ -307,6 +312,8 @@ func GetConfig(ctx context.Context) (Config, error) {
 		AdvertiseRoutes                                      []string
 		NoSNAT                                               bool
 		RelayServerPort                                      *uint16
+		// Apply is an optional boolean, true or "true" when enabled.
+		AutoUpdate struct{ Apply json.RawMessage }
 	}
 	if err := json.Unmarshal(data, &raw); err != nil || raw.WantRunning == nil {
 		return Config{}, ErrInvalidOutput
@@ -318,6 +325,7 @@ func GetConfig(ctx context.Context) (Config, error) {
 		ExitNodeAllowLANAccess: raw.ExitNodeAllowLANAccess, AdvertiseRoutes: []string{},
 		SNATEnabled:     !raw.NoSNAT,
 		RelayServerPort: raw.RelayServerPort,
+		AutoUpdate:      strings.Trim(string(raw.AutoUpdate.Apply), `"`) == "true",
 	}
 	for _, route := range raw.AdvertiseRoutes {
 		if route == "0.0.0.0/0" || route == "::/0" {
