@@ -22,11 +22,13 @@ var (
 
 // Init loads the trusted release keys, finishes or rolls back an interrupted
 // installation, and loads any previously staged package. Call it once after
-// configuration and logging, before the database opens.
+// configuration and logging, before the database opens. Without a usable key
+// file the portal still starts, but no upgrade package can be verified.
 func Init(ctx context.Context) error {
 	keys, err := TrustedKeys()
 	if err != nil {
-		return err
+		log.Printf("(upgrade) package verification is unavailable: %v", err)
+		keys = nil
 	}
 	executable, err := os.Executable()
 	if err != nil {

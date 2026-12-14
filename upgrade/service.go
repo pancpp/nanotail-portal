@@ -233,6 +233,10 @@ func (s *Service) download(ctx context.Context, version string) error {
 	if status.LatestRelease.Size > MAX_PACKAGE_BYTES {
 		return ErrTooLarge
 	}
+	// Do not download a package that could not be verified.
+	if len(s.keys) == 0 {
+		return ErrNoTrustedKeys
+	}
 	s.setPhase("downloading")
 	reader, err := s.source.Open(ctx, *status.LatestRelease)
 	if err != nil {
@@ -500,6 +504,9 @@ func (s *Service) verify(ctx context.Context, reader io.Reader) (*Manifest, erro
 	manifest, err := VerifyPackage(contextReader{ctx, reader}, s.keys, s.targetOS, s.targetArch)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
+	}
+	if errors.Is(err, ErrNoTrustedKeys) {
+		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidPackage, err)

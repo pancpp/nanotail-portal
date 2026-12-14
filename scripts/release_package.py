@@ -8,7 +8,6 @@ import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
@@ -191,33 +190,6 @@ def private_key(data):
     if not isinstance(key, ed25519.Ed25519PrivateKey):
         raise ValueError("release signing key must be Ed25519")
     return key
-
-
-def keygen(args):
-    try:
-        key = ed25519.Ed25519PrivateKey.generate()
-    except UnsupportedAlgorithm as error:
-        raise ValueError("installed cryptography library does not support Ed25519") from error
-    private = key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
-    )
-    raw_public = key.public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
-    )
-    fingerprint = hashlib.sha256(raw_public).hexdigest()
-    with exclusive_output(args.private_key, 0o600) as (output, created):
-        output.write(private)
-    try:
-        with exclusive_output(args.public_key, 0o644) as (output, _):
-            output.write(public)
-    except BaseException:
-        remove_created(args.private_key, created)
-        raise
-    print(f"Created release signing keys. Public key SHA-256: {fingerprint}")
 
 
 def validate_manifest(manifest):
@@ -468,8 +440,7 @@ def verify_signature(manifest, signature, keys):
 
 def verify(args):
     require_platform(args.os, args.arch)
-    key_path = args.public_key or Path(__file__).resolve().parent.parent / "upgrade/release-public.pem"
-    keys = public_keys(read_limited(key_path, 64 << 10))
+    keys = public_keys(read_limited(args.public_key, 64 << 10))
     with regular_input(args.package, MAX_PACKAGE_BYTES) as (source, original):
         archive = PackageReader(source)
         manifest_bytes = archive.metadata("manifest.json", MAX_MANIFEST_BYTES)
@@ -519,18 +490,13 @@ def nonempty(value):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate signing keys, create packages, or verify signed Linux ARM64 releases.",
+        description="Create or verify signed Linux ARM64 releases. Generate signing keys with gen_release_cert.py.",
         allow_abbrev=False,
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
     def option(command, name, **kwargs):
         command.add_argument("-" + name, "--" + name, type=nonempty, **kwargs)
-
-    keys = commands.add_parser("keygen", help="generate a new Ed25519 signing key pair", allow_abbrev=False)
-    option(keys, "private-key", required=True, help="new PKCS8 private PEM file (0600)")
-    option(keys, "public-key", required=True, help="new PKIX public PEM file")
-    keys.set_defaults(run=keygen)
 
     package = commands.add_parser("create", help="sign an already built Linux ARM64 executable", allow_abbrev=False)
     for name in ("binary", "version", "private-key", "output"):
@@ -541,7 +507,8 @@ def main():
 
     check = commands.add_parser("verify", help="verify signature, checksums, and archive safety", allow_abbrev=False)
     option(check, "package", required=True)
-    option(check, "public-key", default=None, help="PKIX PEM bundle; defaults to repository upgrade/release-public.pem")
+    option(check, "public-key", required=True,
+           help="trusted PKIX PEM key or bundle, such as the devices' /etc/ssl/nanotail/release-public.pem")
     check.set_defaults(run=verify)
     for command in (package, check):
         option(command, "os", default=TARGET_OS, help="linux only (default: linux)")

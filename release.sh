@@ -2,21 +2,28 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s --key PRIVATE_KEY.pem\n' "${0##*/}"
-    printf 'Build, package, and sign a fresh Linux/ARM64 release.\n'
-    printf 'The key path is relative to the directory where you invoke this command.\n'
+    printf 'Usage: %s --key PRIVATE_KEY.pem [--public-key PUBLIC_KEY.pem]\n' "${0##*/}"
+    printf 'Build, package, and sign a fresh Linux/ARM64 release, then verify it.\n'
+    printf 'The public key defaults to release-public.pem next to the private key; it\n'
+    printf 'must be the key devices trust in /etc/ssl/nanotail/release-public.pem.\n'
+    printf 'Key paths are relative to the directory where you invoke this command.\n'
     printf 'The verified archive is saved under the repository build/ directory.\n'
 }
 
 private_key=''
+public_key=''
 while (($#)); do
     case "$1" in
-        --key)
+        --key|--public-key)
             if (($# < 2)) || [[ -z "$2" || "$2" == --* ]]; then
-                printf '(release) --key requires a private key path\n' >&2
+                printf '(release) %s requires a key path\n' "$1" >&2
                 exit 1
             fi
-            private_key=$2
+            if [[ "$1" == --key ]]; then
+                private_key=$2
+            else
+                public_key=$2
+            fi
             shift 2
             ;;
         --help|-h)
@@ -49,6 +56,15 @@ if [[ "$private_key" != /* ]]; then
 fi
 if [[ ! -f "$private_key" || ! -r "$private_key" ]]; then
     printf '(release) private key is not a readable file: %s\n' "$private_key" >&2
+    exit 1
+fi
+if [[ -z "$public_key" ]]; then
+    public_key="$(dirname "$private_key")/release-public.pem"
+elif [[ "$public_key" != /* ]]; then
+    public_key="$PWD/$public_key"
+fi
+if [[ ! -f "$public_key" || ! -r "$public_key" ]]; then
+    printf '(release) public key is not a readable file: %s\n' "$public_key" >&2
     exit 1
 fi
 
@@ -108,19 +124,19 @@ if $tagged_release && [[ -n "$(git status --porcelain --untracked-files=normal)"
 fi
 
 # Sign on the build machine. Neither key material nor this tool is packaged.
+# The systemd and nginx integration files come from the device image
+# (nanotail-images), so packages leave the installed ones unchanged.
 package_args=(
     create --binary "$work_dir/build/nanotail-portal"
     --version "$version" --os linux --arch arm64
     --private-key "$private_key" --output "$work_dir/package.tar.gz"
-    --service "$repo_dir/nanotail-portal.service"
-    --nginx "$repo_dir/nanotail-portal.nginx"
 )
 if [[ -f "$repo_dir/LICENSE" ]]; then
     package_args+=(--license "$repo_dir/LICENSE")
 fi
 python3 "$repo_dir/scripts/release_package.py" "${package_args[@]}"
 python3 "$repo_dir/scripts/release_package.py" verify --package "$work_dir/package.tar.gz" \
-    --os linux --arch arm64
+    --public-key "$public_key" --os linux --arch arm64
 
 # Publish only a verified archive. A hard link on this same filesystem is
 # atomic and refuses an existing destination, including a racing release.

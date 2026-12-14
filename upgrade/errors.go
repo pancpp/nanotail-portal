@@ -26,6 +26,7 @@ var publicErrors = []struct {
 	{ErrNoCompatiblePackage, "The latest GitHub release has no compatible package for this device.", "UPGRADE_NO_COMPATIBLE_PACKAGE"},
 	{ErrBusy, "Another upgrade operation is in progress", "UPGRADE_BUSY"},
 	{ErrTooLarge, "The upgrade package must be 128 MiB or smaller", "UPGRADE_TOO_LARGE"},
+	{ErrNoTrustedKeys, "Upgrade packages cannot be verified because this device has no release signing key.", "UPGRADE_NO_TRUSTED_KEY"},
 	{ErrInvalidPackage, "Package verification failed. The GitHub release package is not trusted or is incompatible with this device.", "UPGRADE_INVALID_PACKAGE"},
 	{ErrVersionMismatch, "The release version changed. Check for updates again.", "UPGRADE_VERSION_MISMATCH"},
 	{context.Canceled, "The upgrade request timed out or was canceled", "UPGRADE_TIMEOUT"},

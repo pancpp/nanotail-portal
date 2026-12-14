@@ -141,7 +141,7 @@ func readMetadata(archive *tar.Reader, name string, limit int64) ([]byte, error)
 // Keys supplied inside a package are never used as a trust source.
 func VerifyPackage(reader io.Reader, trustedKeys []ed25519.PublicKey, targetOS, targetArch string) (*Manifest, error) {
 	if len(trustedKeys) == 0 {
-		return nil, errors.New("no trusted release signing keys configured")
+		return nil, ErrNoTrustedKeys
 	}
 	compressed := &io.LimitedReader{R: reader, N: MAX_PACKAGE_BYTES + 1}
 	buffered := bufio.NewReader(compressed)

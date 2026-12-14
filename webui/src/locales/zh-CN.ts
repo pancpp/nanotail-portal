@@ -782,6 +782,7 @@ export const zhCN: Record<string, string> = {
   "Unable to contact GitHub Releases. Try again later.": "无法连接 GitHub Releases。请稍后重试。",
   "The latest GitHub release has no compatible package for this device.": "最新的 GitHub 发行版本没有适用于本设备的升级包。",
   "Package verification failed. The GitHub release package is not trusted or is incompatible with this device.": "升级包验证失败。GitHub 发行包不受信任或与本设备不兼容。",
+  "Upgrade packages cannot be verified because this device has no release signing key.": "无法验证升级包，因为此设备没有发行签名公钥。",
   "Preparing the verified package for installation…": "正在准备安装已验证的升级包…",
   "Installation accepted. Waiting for the portal to restart…": "安装请求已接受。正在等待门户重启…",
   "Activating the new release…": "正在启用新版本…",

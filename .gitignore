@@ -7,6 +7,7 @@
 /data/
 /build/
 /.release-signing/
+/ssl/
 __pycache__/
 
 nanotail-portal

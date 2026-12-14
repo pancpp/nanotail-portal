@@ -96,7 +96,7 @@ The installed layout separates versioned executables from persistent data:
     └── logs/
 ```
 
-The supplied `nanotail-portal.service` starts
+The image's `nanotail-portal.service` starts
 `/srv/nanotail-portal/current/nanotail-portal` with its working directory set to
 `/srv/nanotail-portal/data`. Application storage is resolved explicitly from the
 data directory, independently of the executable location and launch directory.
@@ -156,12 +156,24 @@ Without `-tags embedwebui`, the backend serves files directly from `webui/dist`
 relative to its working directory. Run it from the checkout root to use a built
 UI on disk. Untagged Go builds do not require frontend assets to exist.
 
+### nginx, systemd, and HTTPS
+
+The portal itself serves only plain HTTP on `127.0.0.1:7080`. The device image
+([`nanotail-images`](../nanotail-images)) provides the systemd unit
+(`/etc/systemd/system/nanotail-portal.service`), the nginx site
+(`/srv/nanotail-portal/nanotail-portal.nginx`), which terminates HTTPS and
+proxies to the portal, and that site's TLS certificate. Its `scripts/` folder
+holds those templates and the certificate generator. Release packages from
+`release.sh` do not carry these files, so upgrades leave the installed ones
+unchanged.
+
 ### Python scripts
 
 `scripts/` holds host-side Python tools that are not part of the portal binary.
 `release_package.py` creates, signs, and verifies upgrade packages (see
-[Signing release packages](#signing-release-packages)); `scripts/requirements.txt`
-lists its dependencies.
+[Signing release packages](#signing-release-packages)), and `gen_release_cert.py`
+generates their Ed25519 signing key pair. `scripts/requirements.txt` lists their
+dependencies.
 
 Each Python utility has a corresponding `test_*.py` script under `scripts/`.
 Run all Python tests from the repository root, or run a single test script:
@@ -169,6 +181,7 @@ Run all Python tests from the repository root, or run a single test script:
 ```sh
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/test_release_package.py
+python3 scripts/test_gen_release_cert.py
 ```
 
 The tests use temporary files and generated test keys. They do not require a Go
@@ -487,7 +500,9 @@ routes or manual upload endpoint remain. Checks are bounded to 30 seconds;
 downloading and installation preparation are each bounded to five minutes.
 
 Packages are limited to 128 MiB compressed and 256 MiB unpacked. Verification
-checks the embedded Ed25519 public key, the exact manifest signature, all file
+checks the manifest signature against the trusted Ed25519 public key in
+`/etc/ssl/nanotail/release-public.pem` (see
+[Signing release packages](#signing-release-packages)), the exact manifest bytes, all file
 sizes and SHA-256 checksums, application ID, package format, semantic version,
 and the fixed Linux/ARM64 platform. Only the defined regular-file layout is allowed;
 links, traversal paths, duplicate or unlisted files, extra archives, and arbitrary
@@ -536,7 +551,9 @@ leave the installed file unchanged and skip its reload. Before a changed templat
 is accepted, the previous release must contain a matching copy of the currently
 installed integration file. These retained release templates provide restoration
 without separate configuration backups. Changed service definitions are validated
-and reloaded; changed nginx configuration is tested before reload.
+and reloaded; changed nginx configuration is tested before reload. Packages
+built by `release.sh` carry no templates (see
+[nginx, systemd, and HTTPS](#nginx-systemd-and-https)).
 
 Recovery runs as a short-lived mode of the same portal executable:
 `--upgrade-recover`, which reads `/srv/nanotail-portal/upgrade`. The enabled
@@ -562,8 +579,26 @@ migration that breaks that compatibility.
 
 ### Signing release packages
 
-The release-signing public key is `upgrade/release-public.pem` and is embedded
-in the portal. Its private counterpart is stored locally at
+Installed portals verify upgrade packages with the release-signing public key
+in `/etc/ssl/nanotail/release-public.pem`, which the device image installs. The
+file may hold several PKIX PEM keys for key rotation; a package signed by any of
+them is accepted. It must be a regular file, not a symlink, of at most 64 KiB,
+and neither it nor `/etc/ssl/nanotail/` may be writable by group or others or
+owned by anyone but root. The portal reads it once at startup, so restart the
+portal after changing it. No key is built into the portal binary, and keys
+inside an upgrade package or GitHub release are never trusted.
+
+Without a usable key file the portal starts normally and logs
+`package verification is unavailable`. Checking GitHub for a newer release still
+works, but downloading refuses to start, a previously staged package is no
+longer offered, and the WebUI reports `UPGRADE_NO_TRUSTED_KEY` ("Upgrade
+packages cannot be verified because this device has no release signing key.").
+Devices flashed before this change have no key file: they can install a release
+with this change, which their own release verifies with its built-in key, but
+need `/etc/ssl/nanotail/release-public.pem` (mode `0644`, owned by root) before
+any later upgrade.
+
+The private counterpart is stored locally at
 `.release-signing/release-private.pem` with mode `0600`; `.release-signing/` is
 ignored by Git. Back up the private key securely outside the checkout and keep
 it on the release-signing machine. The private key is never included in portal
@@ -580,11 +615,14 @@ python3 -m pip install -r scripts/requirements.txt
 
 `release.sh` reinstalls frontend dependencies, rebuilds the WebUI, regenerates
 GraphQL code, and builds a new Linux/ARM64 executable. It calls
-`scripts/release_package.py` to package the executable and service/nginx templates,
-sign the manifest, and verify the archive against the embedded public key before
-saving it as
+`scripts/release_package.py` to package the executable, sign the manifest, and
+verify the archive against the public key before saving it as
 `build/nanotail-portal-<version>-linux-arm64.tar.gz`. A repository `LICENSE`, when
-present, is included too. The private key stays outside the package.
+present, is included too. The private key stays outside the package. The
+public key defaults to `release-public.pem` next to the private key, as
+`gen_release_cert.py` writes them; pass `--public-key PATH` for another file. It
+must be the key devices trust in `/etc/ssl/nanotail/release-public.pem`, or
+they reject the package.
 
 The version comes from an exact semantic-version Git tag on a clean working
 tree. Untagged or modified working trees receive
@@ -596,8 +634,8 @@ other `GOOS` or `GOARCH` overrides before building. GraphQL generation and the s
 tool run natively on the build machine, which does not need an ARM64 processor.
 The packaging script requires Python 3 and the
 [`cryptography`](https://cryptography.io/en/stable/hazmat/primitives/asymmetric/ed25519/)
-package on the build machine. It generates keys, signs, and verifies in the Python
-process, with no `openssl` executable or Go packaging command. Existing Ed25519
+package on the build machine. It signs and verifies in the Python process, with
+no `openssl` executable or Go packaging command. Existing Ed25519
 keys and signed packages remain compatible.
 Relative key paths are resolved from the directory where you invoke the command.
 
@@ -621,14 +659,15 @@ python3 scripts/release_package.py create \
 
 python3 scripts/release_package.py verify \
   --package build/nanotail-portal-v1.2.3-linux-arm64.tar.gz \
+  --public-key .release-signing/release-public.pem \
   --os linux --arch arm64
 ```
 
 Use the same version for the executable's build metadata and the manifest.
 Optional `--release-notes`, `--service`, `--nginx`, and `--license` flags include
-the corresponding local files. Verification defaults to the repository's
-`upgrade/release-public.pem`, resolved relative to the script; `--public-key PATH`
-selects another trusted public key or PEM bundle. The old single-dash flag forms
+the corresponding local files; `release.sh` passes none of the integration
+files. Verification requires `--public-key PATH`, a trusted public key or PEM
+bundle; no key is trusted by default. The old single-dash flag forms
 are also accepted. The package contains these entries, with the
 manifest and signature first:
 
@@ -650,17 +689,21 @@ and a `files` map of relative paths to `{ "sha256": "...", "size": 123 }` record
 It never carries a replacement trusted key or device data. Use the packaging
 command rather than repacking the archive by hand.
 
-To generate a separate new signing pair:
+To generate a new signing pair, use `scripts/gen_release_cert.py`:
 
 ```sh
-python3 scripts/release_package.py keygen \
-  --private-key private_key.pem --public-key public_key.pem
+python3 scripts/gen_release_cert.py                       # .release-signing/
+python3 scripts/gen_release_cert.py --output-dir new-keys # another directory
 ```
 
-The private key is PKCS8 PEM with mode `0600`; the public key is PKIX PEM.
-Key generation and package creation refuse to overwrite existing files.
-Generating another pair does not change the key trusted by installed portals;
-trust-key changes require a deliberate application update.
+It writes `release-private.pem` (PKCS8 PEM, mode `0600`) and
+`release-public.pem` (PKIX PEM) into the output directory, which it creates with
+mode `0700`, and prints the public key's SHA-256 fingerprint. Key generation and
+package creation refuse to overwrite existing files, so an existing
+`.release-signing/` pair is never replaced. Generating another pair does not
+change the key trusted by installed portals: that is the device's
+`/etc/ssl/nanotail/release-public.pem`, which an image or administrator must
+update.
 
 ### Application APIs
 

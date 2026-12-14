@@ -38,6 +38,7 @@ func TestPublicErrorHidesCauses(t *testing.T) {
 		ErrInvalidVersion:        "UPGRADE_INVALID_VERSION",
 		ErrNoService:             "UPGRADE_UNAVAILABLE",
 		ErrInvalidPackage:        "UPGRADE_INVALID_PACKAGE",
+		ErrNoTrustedKeys:         "UPGRADE_NO_TRUSTED_KEY",
 		context.DeadlineExceeded: "UPGRADE_TIMEOUT",
 	} {
 		message, got, ok := PublicError(fmt.Errorf("%w: /private/path", cause))

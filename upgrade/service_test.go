@@ -521,7 +521,8 @@ func (r serviceErrorReader) Read([]byte) (int, error) { return 0, r.err }
 func TestServiceDownloadPreservesReaderErrors(t *testing.T) {
 	want := errors.New("download connection interrupted")
 	source := &serviceTestSource{latest: serviceTestRelease("1.2.0", 100), reader: serviceErrorReader{want}}
-	s := NewService(t.TempDir(), "1.0.0", "linux", "arm64", nil, source)
+	public, _ := serviceTestKeys(t)
+	s := NewService(t.TempDir(), "1.0.0", "linux", "arm64", []ed25519.PublicKey{public}, source)
 	if _, err := s.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -531,6 +532,41 @@ func TestServiceDownloadPreservesReaderErrors(t *testing.T) {
 	files, err := os.ReadDir(s.directory)
 	if err != nil || len(files) != 0 {
 		t.Fatalf("temporary file left behind: %v, %v", files, err)
+	}
+}
+
+func TestServiceWithoutTrustedKeysDoesNotDownload(t *testing.T) {
+	public, private := serviceTestKeys(t)
+	source := &serviceTestSource{latest: serviceTestRelease("1.2.0", 100)}
+	directory := t.TempDir()
+	s := NewService(directory, "1.0.0", "linux", "arm64", nil, source)
+	if _, err := s.Check(context.Background()); err != nil {
+		t.Fatalf("checking for updates needs no key: %v", err)
+	}
+	status, err := s.Download(context.Background(), "1.2.0")
+	if !errors.Is(err, ErrNoTrustedKeys) || status.StagedPackage != nil || status.Phase != "idle" {
+		t.Fatalf("download without keys: %+v, %v", status, err)
+	}
+	if source.opened != 0 {
+		t.Fatal("downloaded a package that could not be verified")
+	}
+	if _, code, _ := PublicError(err); code != "UPGRADE_NO_TRUSTED_KEY" {
+		t.Fatalf("public error code = %q", code)
+	}
+
+	// A package staged while a key was installed is not trusted after a
+	// restart without one.
+	signedSource := &serviceTestSource{}
+	signed := NewService(directory, "1.0.0", "linux", "arm64", []ed25519.PublicKey{public}, signedSource)
+	if _, err := downloadTestPackage(t, signed, signedSource, "2.0.0", serviceTestPackage(t, private, "2.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewService(directory, "1.0.0", "linux", "arm64", nil, nil)
+	if err := restarted.Load(context.Background()); !errors.Is(err, ErrNoTrustedKeys) {
+		t.Fatalf("load without keys: %v", err)
+	}
+	if restarted.Status().StagedPackage != nil {
+		t.Fatal("staged package appears verified without a trusted key")
 	}
 }
 

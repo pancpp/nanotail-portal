@@ -178,7 +178,7 @@ class ReleasePackageTests(unittest.TestCase):
                      "--private-key", self.private_path, "--output", minimal)
         self.assert_created_archive(minimal, "2.3.4", {PAYLOAD: self.payload})
 
-    def test_verify_independent_archive_rotated_keys_and_default_trust(self):
+    def test_verify_independent_archive_rotated_keys_and_required_trust(self):
         package = self.write("independent.tar.gz", self.archive())
         other_public = public_pem(ed25519.Ed25519PrivateKey.generate().public_key())
         bundle = other_public + self.public_pem
@@ -186,41 +186,12 @@ class ReleasePackageTests(unittest.TestCase):
         args = ["verify", "-package", package, "--public-key", self.public_path,
                 "-os", "linux", "--arch", "arm64"]
         self.assertIn("Verified nanotail-portal v1.2.3", self.run_cli(*args))
-        layout = self.root / "isolated-repository"
-        (layout / "scripts").mkdir(parents=True)
-        (layout / "upgrade").mkdir()
-        copied_script = layout / "scripts" / SCRIPT.name
-        copied_script.write_bytes(SCRIPT.read_bytes())
-        (layout / "upgrade" / "release-public.pem").write_bytes(bundle)
-        self.run_cli("verify", "--package", package, script=copied_script)
+        # No repository or built-in key is trusted implicitly.
+        self.assertIn("--public-key", self.run_cli("verify", "--package", package, success=False))
         self.public_path.write_bytes(other_public)
         self.run_cli(*args, success=False)
         self.public_path.write_bytes(self.public_pem + b"unexpected trailing PEM content")
         self.run_cli(*args, success=False)
-
-    def test_keygen_permissions_fingerprint_and_no_overwrite(self):
-        private_path, public_path = self.cwd / "generated-private.pem", self.cwd / "generated-public.pem"
-        args = ["keygen", "--private-key", private_path, "-public-key", public_path]
-        output = self.run_cli(*args)
-        private_bytes, public_bytes = private_path.read_bytes(), public_path.read_bytes()
-        private = serialization.load_pem_private_key(private_bytes, password=None)
-        public = serialization.load_pem_public_key(public_bytes)
-        self.assertIsInstance(private, ed25519.Ed25519PrivateKey)
-        self.assertIsInstance(public, ed25519.Ed25519PublicKey)
-        self.assertEqual(public_pem(private.public_key()), public_bytes)
-        raw_public = public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-        self.assertIn(hashlib.sha256(raw_public).hexdigest(), output)
-        self.assertNotIn("BEGIN PRIVATE KEY", output)
-        self.assertNotIn(private_bytes.decode(), output)
-        self.assertEqual(stat.S_IMODE(private_path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(public_path.stat().st_mode) & 0o022, 0)
-        self.run_cli(*args, success=False)
-        self.assertEqual(private_path.read_bytes(), private_bytes)
-        self.assertEqual(public_path.read_bytes(), public_bytes)
-        private_path.unlink()
-        self.run_cli(*args, success=False)
-        self.assertFalse(private_path.exists(), "failed keygen left an incomplete keypair")
-        self.assertEqual(public_path.read_bytes(), public_bytes)
 
     def test_rejects_malformed_encrypted_and_non_ed25519_keys(self):
         package = self.write("independent.tar.gz", self.archive())
