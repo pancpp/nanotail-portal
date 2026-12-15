@@ -79,11 +79,13 @@ func (b *adcButton) Pressed() (bool, error) {
 	return float64(raw)*b.scale < PRESSED_MILLIVOLTS, nil
 }
 
-// watch calls trigger once the button has been pressed continuously for hold.
-// A trigger that returns (reset skipped) needs a release and a new hold.
-func watch(ctx context.Context, b button, hold, interval time.Duration, trigger func()) {
+// watch calls trigger once the button has been pressed continuously for hold,
+// blinking led during the hold. A trigger that returns (reset skipped) needs a
+// release and a new hold.
+func watch(ctx context.Context, b button, hold, interval time.Duration, trigger func(), led indicator) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	defer led.Release()
 	var since time.Time
 	fired, failing := false, false
 	for {
@@ -103,6 +105,9 @@ func watch(ctx context.Context, b button, hold, interval time.Duration, trigger 
 			failing = false
 		}
 		if !pressed {
+			if !since.IsZero() && !fired {
+				led.Release()
+			}
 			since, fired = time.Time{}, false
 			continue
 		}
@@ -112,11 +117,16 @@ func watch(ctx context.Context, b button, hold, interval time.Duration, trigger 
 		if since.IsZero() {
 			since = time.Now()
 			log.Printf("[factory-reset] RECOVERY button pressed; hold for %s to reset", hold)
+			led.Blink(0)
 			continue
 		}
-		if time.Since(since) >= hold {
-			fired = true
-			trigger()
+		elapsed := time.Since(since)
+		if elapsed < hold {
+			led.Blink(elapsed)
+			continue
 		}
+		fired = true
+		trigger()
+		led.Release() // the reset was skipped
 	}
 }

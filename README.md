@@ -33,8 +33,11 @@ is no WebUI or API reset.
 On NanoPi Zero2 the button (K2_RCRY) is wired to `SARADC_IN1_RECOVER`. The
 portal polls that ADC channel every 100 ms and treats a reading below 900 mV as
 pressed; the input idles near 1.8 V. Releasing the button, or a failed reading,
-restarts the 10-second count. After a reset is skipped, release the button and
-hold it again to retry. Other boards, and portals not running from
+restarts the 10-second count. While the button is held, LED1 (green) blinks,
+on for 0.5 seconds and off for 0.5 seconds, taking it from the
+[VPN activity LED](#vpn-activity-led) worker; releasing the button early returns
+the LED to that worker. After a reset is skipped, release the button and hold
+it again to retry. Other boards, and portals not running from
 `/srv/nanotail-portal/releases/<release>/nanotail-portal`, log that the reset is
 unavailable and run normally. FriendlyELEC's
 [bootloader also reads this button](https://github.com/friendlyarm/uboot-rockchip/blob/c5c053fa55/arch/arm/mach-rockchip/boot_rkimg.c#L299):
@@ -50,9 +53,8 @@ A reset:
 1. Is skipped while an upgrade is being installed or waiting for confirmation.
    It holds the upgrade installation lock until the portal exits, so no upgrade
    can start during the reset.
-2. Turns LED1 (green) on solid for 5 seconds, taking it from the
-   [VPN activity LED](#vpn-activity-led) worker. The light shows that the
-   reset has started; it runs even with `vpn_traffic_led: false`. The
+2. Turns LED1 on solid for 5 seconds to show that the reset has started. The
+   LED signals the hold and the reset even with `vpn_traffic_led: false`. The
    remaining steps run meanwhile; a reset that finishes sooner waits for the
    5 seconds to end. The LED then returns to the state it had before the
    portal took it over, and the restarted portal's activity worker keeps it
@@ -964,9 +966,11 @@ after correcting a hardware/permission problem. No packages, GPIO exports, or
 persistent OS LED settings are changed.
 
 The worker temporarily takes over the LED and restores its brightness, trigger,
-and supported trigger parameters on graceful shutdown. A factory reset takes
-the LED from this worker, lights it for 5 seconds and restores it before
-exiting; the restarted portal takes the LED over again.
+and supported trigger parameters on graceful shutdown. Holding the RECOVERY
+button for a [factory reset](#factory-reset) takes the LED from this worker:
+it blinks during the hold, and the worker resumes if the button is released
+early. A reset lights the LED for 5 seconds and restores it before exiting;
+the restarted portal takes the LED over again.
 The standard `none`, `default-on`, `timer`, and `heartbeat` triggers are supported;
 other active triggers are left unchanged to avoid disrupting another service.
 See the [Linux LED interface documentation](https://docs.kernel.org/leds/leds-class.html).

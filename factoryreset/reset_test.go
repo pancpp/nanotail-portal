@@ -16,9 +16,7 @@ type deployFixture struct {
 	logouts   int
 	hostnames []string
 	exits     []int
-	ledOn     int
-	ledOff    int
-	ledErr    error
+	led       *fakeIndicator
 	r         *resetter
 }
 
@@ -30,7 +28,7 @@ func newDeployFixture(t *testing.T, factory bool, logoutErr error) *deployFixtur
 
 func newDeployFixtureWithHostnameErr(t *testing.T, factory bool, logoutErr, hostnameErr error) *deployFixture {
 	t.Helper()
-	f := &deployFixture{root: t.TempDir()}
+	f := &deployFixture{root: t.TempDir(), led: newFakeIndicator()}
 	for _, release := range []string{"v1", "v2", "v3"} {
 		write(t, filepath.Join(f.root, "releases", release, "nanotail-portal"), 0755)
 	}
@@ -52,13 +50,7 @@ func newDeployFixtureWithHostnameErr(t *testing.T, factory bool, logoutErr, host
 			f.hostnames = append(f.hostnames, hostname)
 			return hostnameErr
 		},
-		holdLED: func() (func() error, error) {
-			if f.ledErr != nil {
-				return nil, f.ledErr
-			}
-			f.ledOn++
-			return func() error { f.ledOff++; return nil }, nil
-		},
+		led:  f.led,
 		exit: func(code int) { f.exits = append(f.exits, code) },
 	}
 	return f
@@ -105,9 +97,9 @@ func (f *deployFixture) entries(t *testing.T, directory string) []string {
 
 func (f *deployFixture) requireUnchanged(t *testing.T) {
 	t.Helper()
-	if f.logouts != 0 || len(f.hostnames) != 0 || len(f.exits) != 0 || f.ledOn != 0 {
-		t.Fatalf("skipped reset logged out %d times, set hostnames %v, exited %v and lit the LED %d times",
-			f.logouts, f.hostnames, f.exits, f.ledOn)
+	if f.logouts != 0 || len(f.hostnames) != 0 || len(f.exits) != 0 || len(f.led.find("solid")) != 0 {
+		t.Fatalf("skipped reset logged out %d times, set hostnames %v, exited %v and lit the LED %v",
+			f.logouts, f.hostnames, f.exits, f.led.find("solid"))
 	}
 	if got := f.target(t, "current"); got != "releases/v3" {
 		t.Fatalf("current = %s", got)
@@ -182,8 +174,8 @@ func TestResetRestoresFactoryDeployment(t *testing.T) {
 	if len(f.hostnames) != 1 || f.hostnames[0] != FACTORY_HOSTNAME {
 		t.Fatalf("hostnames = %v, want [%s]", f.hostnames, FACTORY_HOSTNAME)
 	}
-	if f.ledOn != 1 || f.ledOff != 1 {
-		t.Fatalf("LED lit %d times and restored %d times, want 1 and 1", f.ledOn, f.ledOff)
+	if solid, restored := f.led.find("solid"), f.led.find("restore"); len(solid) != 1 || len(restored) != 1 {
+		t.Fatalf("LED lit %d times and restored %d times, want 1 and 1", len(solid), len(restored))
 	}
 	if got := f.target(t, "current"); got != "releases/v1" {
 		t.Fatalf("current = %s, want releases/v1", got)
@@ -228,31 +220,19 @@ func TestResetLightsLEDForLEDDuration(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newDeployFixture(t, true, nil)
 			start := time.Now()
-			var lit, restored, exited []time.Duration
+			var exited []time.Duration
 			f.r.ledDuration = LED_DURATION
 			f.r.logout = func(context.Context) error { time.Sleep(logoutTime); return nil }
-			f.r.holdLED = func() (func() error, error) {
-				lit = append(lit, time.Since(start))
-				return func() error { restored = append(restored, time.Since(start)); return nil }, nil
-			}
 			f.r.exit = func(int) { exited = append(exited, time.Since(start)) }
 			f.r.reset()
+			solid, restored := f.led.find("solid"), f.led.find("restore")
 			wantExit := max(LED_DURATION, logoutTime)
-			if len(lit) != 1 || lit[0] != 0 || len(restored) != 1 || restored[0] != LED_DURATION ||
+			if len(solid) != 1 || solid[0].at != 0 || len(restored) != 1 || restored[0].at != LED_DURATION ||
 				len(exited) != 1 || exited[0] != wantExit {
-				t.Fatalf("logout taking %s: LED lit at %v, restored at %v, exited at %v; want 0, %s, %s",
-					logoutTime, lit, restored, exited, LED_DURATION, wantExit)
+				t.Fatalf("logout taking %s: LED lit %v, restored %v, exited at %v; want at 0, %s, %s",
+					logoutTime, solid, restored, exited, LED_DURATION, wantExit)
 			}
 		})
-	}
-}
-
-func TestResetContinuesWhenLEDFails(t *testing.T) {
-	f := newDeployFixture(t, true, nil)
-	f.ledErr = errors.New("LED busy")
-	f.r.reset()
-	if len(f.exits) != 1 || f.target(t, "current") != "releases/v1" || len(f.entries(t, "data")) != 0 {
-		t.Fatalf("reset stopped after LED failure: exits %v", f.exits)
 	}
 }
 

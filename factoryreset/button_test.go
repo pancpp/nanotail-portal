@@ -97,39 +97,60 @@ func TestWatchTriggersAfterContinuousHold(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		b := &fakeButton{}
+		led := newFakeIndicator()
 		var triggers atomic.Int32
-		go watch(ctx, b, 15*time.Second, 100*time.Millisecond, func() { triggers.Add(1) })
+		go watch(ctx, b, HOLD_DURATION, 100*time.Millisecond, func() { triggers.Add(1) }, led)
 		wait := func(d time.Duration) { time.Sleep(d); synctest.Wait() }
+		releases := func(want int) {
+			t.Helper()
+			if got := len(led.find("release")); got != want {
+				t.Fatalf("LED released %d times, want %d", got, want)
+			}
+		}
 
-		// A short press, a release, and a read error never trigger.
+		// A short press, a release, and a read error never trigger, and each
+		// ends the blinking.
 		b.set(true, nil)
-		wait(10 * time.Second)
+		wait(5 * time.Second)
 		b.set(false, nil)
 		wait(time.Second)
+		releases(1)
 		b.set(true, nil)
-		wait(10 * time.Second)
+		wait(5 * time.Second)
 		b.set(true, errors.New("read failed"))
 		wait(time.Second)
+		releases(2)
 		b.set(true, nil)
-		wait(14 * time.Second)
+		blinks := len(led.find("blink"))
+		wait(HOLD_DURATION - time.Second)
 		if triggers.Load() != 0 {
-			t.Fatalf("triggered %d times before a continuous 15-second hold", triggers.Load())
+			t.Fatalf("triggered %d times before a continuous %s hold", triggers.Load(), HOLD_DURATION)
+		}
+		hold := led.find("blink")[blinks:]
+		if hold[0].elapsed != 0 || hold[len(hold)-1].elapsed < HOLD_DURATION-2*time.Second ||
+			hold[len(hold)-1].elapsed >= HOLD_DURATION {
+			t.Fatalf("blinks during the hold span %s to %s", hold[0].elapsed, hold[len(hold)-1].elapsed)
 		}
 		wait(2 * time.Second)
 		if triggers.Load() != 1 {
-			t.Fatalf("triggers = %d after a 16-second hold, want 1", triggers.Load())
+			t.Fatalf("triggers = %d after a %s hold, want 1", triggers.Load(), HOLD_DURATION+time.Second)
 		}
-		// Holding longer does not trigger again; a new hold does.
+		releases(3) // the trigger returned, as a skipped reset does
+
+		// Holding longer neither triggers again nor blinks; a new hold does.
+		blinks = len(led.find("blink"))
 		wait(30 * time.Second)
-		if triggers.Load() != 1 {
-			t.Fatalf("held button triggered %d times", triggers.Load())
+		if triggers.Load() != 1 || len(led.find("blink")) != blinks {
+			t.Fatalf("held button triggered %d times and blinked %d times", triggers.Load(), len(led.find("blink"))-blinks)
 		}
 		b.set(false, nil)
 		wait(time.Second)
+		releases(3)
 		b.set(true, nil)
-		wait(16 * time.Second)
+		wait(HOLD_DURATION + time.Second)
 		if triggers.Load() != 2 {
 			t.Fatalf("triggers = %d after a second hold, want 2", triggers.Load())
 		}
+		releases(4)
 	})
 }

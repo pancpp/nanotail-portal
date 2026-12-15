@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/pancpp/nanotail-portal/activityled"
 	"github.com/pancpp/nanotail-portal/device"
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
@@ -19,6 +18,7 @@ const (
 	FACTORY_HOSTNAME = "nanotail"
 	HOLD_DURATION    = 10 * time.Second
 	LED_DURATION     = 5 * time.Second
+	BLINK_INTERVAL   = 500 * time.Millisecond
 	POLL_INTERVAL    = 100 * time.Millisecond
 )
 
@@ -26,11 +26,12 @@ const (
 // the factory release on first use. Hosts without the button, and portals not
 // running from DEPLOY_DIR, log why the reset is unavailable and continue.
 func Init(ctx context.Context) {
+	led := &resetLED{take: takeLED}
 	r := &resetter{
 		root:        DEPLOY_DIR,
 		logout:      logoutTailscale,
 		setHostname: device.NewConfigurator().SetHostname,
-		holdLED:     activityled.HoldOn,
+		led:         led,
 		ledDuration: LED_DURATION,
 		exit:        os.Exit,
 	}
@@ -50,7 +51,7 @@ func Init(ctx context.Context) {
 		log.Printf("[factory-reset] disabled: %v", err)
 		return
 	}
-	go watch(ctx, button, HOLD_DURATION, POLL_INTERVAL, r.reset)
+	go watch(ctx, button, HOLD_DURATION, POLL_INTERVAL, r.reset, led)
 }
 
 func logoutTailscale(ctx context.Context) error {

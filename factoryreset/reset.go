@@ -22,7 +22,7 @@ type resetter struct {
 	root        string
 	logout      func(context.Context) error
 	setHostname func(context.Context, string) error
-	holdLED     func() (restore func() error, err error)
+	led         indicator
 	ledDuration time.Duration
 	exit        func(int)
 }
@@ -136,17 +136,11 @@ func (r *resetter) reset() {
 // restores it. The returned wait blocks until the LED is restored, so the exit
 // never cuts the signal short or leaves the LED lit after the restart.
 func (r *resetter) lightLED() (wait func()) {
-	restore, err := r.holdLED()
-	if err != nil {
-		log.Printf("[factory-reset] LED1 not lit; continuing: %v", err)
-		return func() {}
-	}
+	r.led.Solid()
 	done := make(chan struct{})
 	time.AfterFunc(r.ledDuration, func() {
-		defer close(done)
-		if err := restore(); err != nil {
-			log.Printf("[factory-reset] restore LED1: %v", err)
-		}
+		r.led.Restore()
+		close(done)
 	})
 	return func() { <-done }
 }

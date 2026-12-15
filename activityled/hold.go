@@ -5,19 +5,25 @@ import (
 	"sync"
 )
 
-// owner arbitrates the traffic LED between the traffic monitor and HoldOn.
+// owner arbitrates the traffic LED between the traffic monitor and an Override.
 var owner struct {
 	sync.Mutex
 	monitor LED  // the running traffic monitor's LED, if any
-	held    bool // HoldOn has the LED; the monitor no longer writes it
+	wanted  bool // the monitor's last write, replayed when an Override is released
+	held    bool // an Override has the LED; the monitor's writes are ignored
 }
 
-// HoldOn turns the traffic LED on solid for the rest of the process, taking it
-// from the traffic monitor or opening it when the monitor is not running.
-// restore returns the LED to the state it had before the portal took it over;
-// call it just before the process exits. Boards without the LED get a no-op.
-func HoldOn() (restore func() error, err error) {
-	return holdOn(func() (LED, error) {
+// Override is exclusive use of the traffic LED for a signal of its own.
+type Override struct {
+	led  LED // nil on a board without the LED
+	done bool
+}
+
+// TakeOver takes the traffic LED from the traffic monitor, which stops
+// writing it until Release. When the monitor is not running, TakeOver opens
+// the LED itself. On a board without the LED the Override does nothing.
+func TakeOver() (*Override, error) {
+	return takeOver(func() (LED, error) {
 		platform, err := Detect()
 		if err != nil {
 			return nil, err
@@ -26,39 +32,63 @@ func HoldOn() (restore func() error, err error) {
 	})
 }
 
-func holdOn(open func() (LED, error)) (func() error, error) {
+func takeOver(open func() (LED, error)) (*Override, error) {
 	owner.Lock()
 	defer owner.Unlock()
 	if owner.held {
-		return nil, errors.New("traffic LED is already held on")
+		return nil, errors.New("traffic LED is already taken over")
 	}
-	led, opened := owner.monitor, false
+	led := owner.monitor
 	if led == nil {
 		var err error
-		if led, err = open(); err != nil {
-			return nil, err
+		if led, err = open(); err != nil || led == nil {
+			return &Override{}, err
 		}
-		if led == nil {
-			owner.held = true
-			return func() error { return nil }, nil
-		}
-		opened = true
-	}
-	if err := led.Set(true); err != nil {
-		if opened {
-			err = errors.Join(err, led.Close())
-		}
-		return nil, err
 	}
 	owner.held = true
-	return func() error {
-		owner.Lock()
-		defer owner.Unlock()
-		return led.Close()
-	}, nil
+	return &Override{led: led}, nil
 }
 
-// openShared opens the monitor's LED unless HoldOn already has it.
+// Set turns the LED on or off.
+func (o *Override) Set(on bool) error {
+	owner.Lock()
+	defer owner.Unlock()
+	if o.led == nil || o.done {
+		return nil
+	}
+	return o.led.Set(on)
+}
+
+// Release returns the LED to the traffic monitor in the state the monitor
+// last set, or restores it when the monitor is not running.
+func (o *Override) Release() error {
+	owner.Lock()
+	defer owner.Unlock()
+	if o.led == nil || o.done {
+		return nil
+	}
+	o.done, owner.held = true, false
+	if owner.monitor == o.led {
+		return o.led.Set(owner.wanted)
+	}
+	return o.led.Close()
+}
+
+// Restore returns the LED to the state it had before the portal took it over,
+// for a process about to exit. The traffic monitor never writes it again.
+func (o *Override) Restore() error {
+	owner.Lock()
+	defer owner.Unlock()
+	if o.led == nil || o.done {
+		return nil
+	}
+	o.done = true
+	return o.led.Close()
+}
+
+// openShared opens the monitor's LED. While an Override that opened the LED
+// itself holds it, the monitor does not start: that happens only when the
+// RECOVERY button is held while the portal starts.
 func openShared(platform Platform) (LED, error) {
 	owner.Lock()
 	defer owner.Unlock()
@@ -69,17 +99,18 @@ func openShared(platform Platform) (LED, error) {
 	if err != nil || led == nil {
 		return nil, err
 	}
-	owner.monitor = led
+	owner.monitor, owner.wanted = led, false
 	return sharedLED{led}, nil
 }
 
-// sharedLED is the monitor's view of its LED: once HoldOn has it, writes and
-// Close are ignored, and HoldOn's restore closes the LED instead.
+// sharedLED is the monitor's view of its LED: while an Override holds it,
+// writes are only recorded and Close is left to the Override.
 type sharedLED struct{ led LED }
 
 func (l sharedLED) Set(on bool) error {
 	owner.Lock()
 	defer owner.Unlock()
+	owner.wanted = on
 	if owner.held {
 		return nil
 	}
