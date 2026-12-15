@@ -38,7 +38,7 @@ func runPlatform(ctx context.Context, platform Platform, source Sampler) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	led, err := platform.OpenTrafficLED()
+	led, err := openShared(platform)
 	if err != nil {
 		return err
 	}

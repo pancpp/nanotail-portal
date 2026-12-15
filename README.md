@@ -26,14 +26,14 @@ released automatically on exit. The old `db` subcommands are no longer supported
 
 ### Factory reset
 
-Hold the board's **RECOVERY** button for 15 seconds while the portal is running
+Hold the board's **RECOVERY** button for 10 seconds while the portal is running
 to restore the deployment in `/srv/nanotail-portal` to its factory state. There
 is no WebUI or API reset.
 
 On NanoPi Zero2 the button (K2_RCRY) is wired to `SARADC_IN1_RECOVER`. The
 portal polls that ADC channel every 100 ms and treats a reading below 900 mV as
 pressed; the input idles near 1.8 V. Releasing the button, or a failed reading,
-restarts the 15-second count. After a reset is skipped, release the button and
+restarts the 10-second count. After a reset is skipped, release the button and
 hold it again to retry. Other boards, and portals not running from
 `/srv/nanotail-portal/releases/<release>/nanotail-portal`, log that the reset is
 unavailable and run normally. FriendlyELEC's
@@ -50,15 +50,23 @@ A reset:
 1. Is skipped while an upgrade is being installed or waiting for confirmation.
    It holds the upgrade installation lock until the portal exits, so no upgrade
    can start during the reset.
-2. Runs `tailscale logout`. A failed logout is logged and the reset continues.
-3. Sets the system hostname back to `nanotail` through NetworkManager
+2. Turns LED1 (green) on solid for 5 seconds, taking it from the
+   [VPN activity LED](#vpn-activity-led) worker. The light shows that the
+   reset has started; it runs even with `vpn_traffic_led: false`. The
+   remaining steps run meanwhile; a reset that finishes sooner waits for the
+   5 seconds to end. The LED then returns to the state it had before the
+   portal took it over, and the restarted portal's activity worker keeps it
+   off while the VPN is idle. Without a usable LED1, the reset continues
+   unlit.
+3. Runs `tailscale logout`. A failed logout is logged and the reset continues.
+4. Sets the system hostname back to `nanotail` through NetworkManager
    (`nmcli general hostname nanotail`). A failure is logged and the reset
    continues.
-4. Points `current` at the factory release, removes `previous`, and deletes every
+5. Points `current` at the factory release, removes `previous`, and deletes every
    other release. Without a valid factory release, it keeps the current release.
-5. Clears the upgrade state in `upgrade/` and everything in `data/`: the
+6. Clears the upgrade state in `upgrade/` and everything in `data/`: the
    configuration, database and SQLite sidecars, signing key, and logs.
-6. Exits, so systemd restarts the factory release with default settings.
+7. Exits, so systemd restarts the factory release with default settings.
 
 Each step leaves a deployment that can start. The service unit and
 `nanotail-portal.nginx` keep the versions the last upgrade installed; LAN
@@ -956,8 +964,9 @@ after correcting a hardware/permission problem. No packages, GPIO exports, or
 persistent OS LED settings are changed.
 
 The worker temporarily takes over the LED and restores its brightness, trigger,
-and supported trigger parameters on graceful shutdown. A factory reset exits
-without this step; the restarted portal takes the LED over again.
+and supported trigger parameters on graceful shutdown. A factory reset takes
+the LED from this worker, lights it for 5 seconds and restores it before
+exiting; the restarted portal takes the LED over again.
 The standard `none`, `default-on`, `timer`, and `heartbeat` triggers are supported;
 other active triggers are left unchanged to avoid disrupting another service.
 See the [Linux LED interface documentation](https://docs.kernel.org/leds/leds-class.html).

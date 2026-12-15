@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pancpp/nanotail-portal/activityled"
 	"github.com/pancpp/nanotail-portal/device"
 	"github.com/pancpp/nanotail-portal/tailscale"
 )
@@ -16,7 +17,8 @@ import (
 const (
 	DEPLOY_DIR       = "/srv/nanotail-portal"
 	FACTORY_HOSTNAME = "nanotail"
-	HOLD_DURATION    = 15 * time.Second
+	HOLD_DURATION    = 10 * time.Second
+	LED_DURATION     = 5 * time.Second
 	POLL_INTERVAL    = 100 * time.Millisecond
 )
 
@@ -28,6 +30,8 @@ func Init(ctx context.Context) {
 		root:        DEPLOY_DIR,
 		logout:      logoutTailscale,
 		setHostname: device.NewConfigurator().SetHostname,
+		holdLED:     activityled.HoldOn,
+		ledDuration: LED_DURATION,
 		exit:        os.Exit,
 	}
 	executable, err := os.Executable()

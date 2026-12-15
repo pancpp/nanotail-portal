@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type deployFixture struct {
@@ -14,6 +16,9 @@ type deployFixture struct {
 	logouts   int
 	hostnames []string
 	exits     []int
+	ledOn     int
+	ledOff    int
+	ledErr    error
 	r         *resetter
 }
 
@@ -46,6 +51,13 @@ func newDeployFixtureWithHostnameErr(t *testing.T, factory bool, logoutErr, host
 		setHostname: func(_ context.Context, hostname string) error {
 			f.hostnames = append(f.hostnames, hostname)
 			return hostnameErr
+		},
+		holdLED: func() (func() error, error) {
+			if f.ledErr != nil {
+				return nil, f.ledErr
+			}
+			f.ledOn++
+			return func() error { f.ledOff++; return nil }, nil
 		},
 		exit: func(code int) { f.exits = append(f.exits, code) },
 	}
@@ -93,8 +105,9 @@ func (f *deployFixture) entries(t *testing.T, directory string) []string {
 
 func (f *deployFixture) requireUnchanged(t *testing.T) {
 	t.Helper()
-	if f.logouts != 0 || len(f.hostnames) != 0 || len(f.exits) != 0 {
-		t.Fatalf("skipped reset logged out %d times, set hostnames %v and exited %v", f.logouts, f.hostnames, f.exits)
+	if f.logouts != 0 || len(f.hostnames) != 0 || len(f.exits) != 0 || f.ledOn != 0 {
+		t.Fatalf("skipped reset logged out %d times, set hostnames %v, exited %v and lit the LED %d times",
+			f.logouts, f.hostnames, f.exits, f.ledOn)
 	}
 	if got := f.target(t, "current"); got != "releases/v3" {
 		t.Fatalf("current = %s", got)
@@ -169,6 +182,9 @@ func TestResetRestoresFactoryDeployment(t *testing.T) {
 	if len(f.hostnames) != 1 || f.hostnames[0] != FACTORY_HOSTNAME {
 		t.Fatalf("hostnames = %v, want [%s]", f.hostnames, FACTORY_HOSTNAME)
 	}
+	if f.ledOn != 1 || f.ledOff != 1 {
+		t.Fatalf("LED lit %d times and restored %d times, want 1 and 1", f.ledOn, f.ledOff)
+	}
 	if got := f.target(t, "current"); got != "releases/v1" {
 		t.Fatalf("current = %s, want releases/v1", got)
 	}
@@ -202,6 +218,41 @@ func TestResetContinuesWhenHostnameResetFails(t *testing.T) {
 	f.r.reset()
 	if len(f.exits) != 1 || f.target(t, "current") != "releases/v1" || len(f.entries(t, "data")) != 0 {
 		t.Fatalf("reset stopped after hostname failure: exits %v", f.exits)
+	}
+}
+
+// The LED stays on for LED_DURATION from the start of the reset: a fast reset
+// waits for it before exiting, and a slow one turns it off on time.
+func TestResetLightsLEDForLEDDuration(t *testing.T) {
+	for _, logoutTime := range []time.Duration{0, 2 * LED_DURATION} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newDeployFixture(t, true, nil)
+			start := time.Now()
+			var lit, restored, exited []time.Duration
+			f.r.ledDuration = LED_DURATION
+			f.r.logout = func(context.Context) error { time.Sleep(logoutTime); return nil }
+			f.r.holdLED = func() (func() error, error) {
+				lit = append(lit, time.Since(start))
+				return func() error { restored = append(restored, time.Since(start)); return nil }, nil
+			}
+			f.r.exit = func(int) { exited = append(exited, time.Since(start)) }
+			f.r.reset()
+			wantExit := max(LED_DURATION, logoutTime)
+			if len(lit) != 1 || lit[0] != 0 || len(restored) != 1 || restored[0] != LED_DURATION ||
+				len(exited) != 1 || exited[0] != wantExit {
+				t.Fatalf("logout taking %s: LED lit at %v, restored at %v, exited at %v; want 0, %s, %s",
+					logoutTime, lit, restored, exited, LED_DURATION, wantExit)
+			}
+		})
+	}
+}
+
+func TestResetContinuesWhenLEDFails(t *testing.T) {
+	f := newDeployFixture(t, true, nil)
+	f.ledErr = errors.New("LED busy")
+	f.r.reset()
+	if len(f.exits) != 1 || f.target(t, "current") != "releases/v1" || len(f.entries(t, "data")) != 0 {
+		t.Fatalf("reset stopped after LED failure: exits %v", f.exits)
 	}
 }
 

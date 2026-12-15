@@ -22,6 +22,8 @@ type resetter struct {
 	root        string
 	logout      func(context.Context) error
 	setHostname func(context.Context, string) error
+	holdLED     func() (restore func() error, err error)
+	ledDuration time.Duration
 	exit        func(int)
 }
 
@@ -103,6 +105,7 @@ func (r *resetter) reset() {
 	if lock != nil {
 		defer lock.Close()
 	}
+	waitLED := r.lightLED()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err = r.logout(ctx)
 	cancel()
@@ -125,7 +128,27 @@ func (r *resetter) reset() {
 	if err := clearDir(filepath.Join(r.root, "data")); err != nil {
 		log.Printf("[factory-reset] clear portal data: %v", err)
 	}
+	waitLED()
 	r.exit(0)
+}
+
+// lightLED turns LED1 on solid for ledDuration while the reset runs, then
+// restores it. The returned wait blocks until the LED is restored, so the exit
+// never cuts the signal short or leaves the LED lit after the restart.
+func (r *resetter) lightLED() (wait func()) {
+	restore, err := r.holdLED()
+	if err != nil {
+		log.Printf("[factory-reset] LED1 not lit; continuing: %v", err)
+		return func() {}
+	}
+	done := make(chan struct{})
+	time.AfterFunc(r.ledDuration, func() {
+		defer close(done)
+		if err := restore(); err != nil {
+			log.Printf("[factory-reset] restore LED1: %v", err)
+		}
+	})
+	return func() { <-done }
 }
 
 // lockUpgrades holds the upgrade installation lock so no upgrade can start or
